@@ -1,0 +1,117 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Audit } from "../audit/collect";
+
+export const files = ["severance-tv", "the-bear", "breakingbad", "arcane", "shogun"];
+export const lengths = { short: 3, standard: 6, detailed: 10 };
+export type Length = keyof typeof lengths;
+export type Stop = { show: string; season: number; episode: number; length: Length };
+type Episode = Audit["episodes"][number];
+export const tag = (e: { season: number; episode: number | null }) => "S" + e.season + "E" + e.episode;
+const normalize = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+export function showFile(name: string) {
+  const id = normalize(name).replace(/2024$/, "");
+  const file = files.find(f => normalize(f) === id || normalize(f.replace(/-tv$/, "")) === id);
+  if (!file) throw new Error("Unknown show. Use Severance, The Bear, Breaking Bad, Arcane or Shogun.");
+  return file;
+}
+
+const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+export function sentences(text: string) {
+  // Protect common honorifics that ICU sometimes treats as sentence boundaries.
+  const protectedText = text.replace(/\b(Mr|Mrs|Ms|Dr|Prof|St|Capt|Lt|Sgt|Gen)\.(?=\s+\p{Lu})/gu, "$1\uE000");
+  return Array.from(segmenter.segment(protectedText), x => x.segment.replaceAll("\uE000", ".").trim()).filter(Boolean);
+}
+
+// Only plot sections are exported by the audit. Also guard against headings embedded in text.
+const unsafeHeading = /^\s*(?:#{1,6}|=+)?\s*(?:trivia|behind[- ]the[- ]scenes|production|reception|cast(?: and crew)?|gallery|references|notes|continuity|foreshadowing|spoilers?|external links|future (?:episodes?|seasons?)|season\s+\d+)\b\s*[:=\]#]*\s*$/im;
+const forward = /\b(?:seasons?\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|(?:first|second|third|fourth|fifth|sixth|later|following|next|future|subsequent|upcoming|final)\s+(?:seasons?|episodes?|installments?|chapters?)|(?:in|by|during|from)\s+(?:the\s+)?(?:series|season)\s+finale|S\d+E\d+|episodes?\s+\d+|spoilers?|foreshadow\w*|will (?:later|eventually|go on to)|would (?:later|go on to)|later (?:revealed|identified|confirmed|known|shown|learned|turns out)|(?:as|we) (?:we )?(?:later learn|will see)|unbeknownst to the audience|behind[- ]the[- ]scenes|trivia|is dedicated to the memory)\b/i;
+export const hints = (text: string) => forward.test(text) || /\b(?:sets? the stage|paves? the way|little (?:does|do|did)|yet to come|what (?:awaits|lies ahead|comes next)|only the beginning|in (?:a )?future (?:episode|season)|later in the (?:show|series|season)|will be revealed)\b/i.test(text);
+function plot(text: string) {
+  const at = text.search(unsafeHeading);
+  return { lines: sentences(at < 0 ? text : text.slice(0, at)), clipped: at >= 0 };
+}
+
+// Track individual names and capitalized multiword places/events (e.g. Bridge of Progress).
+const common = new Set(("A An The And Or But Yet So This That These Those He She It They His Her Their Its " +
+  "I We You In At On As By To From For Of With After Before During Then When While Meanwhile Later " +
+  "Back Once Upon Soon Now Outside Inside There However Despite Following Elsewhere Finally Another " +
+  "Afterwards Instead Both Together Still Although If Unable Having With No Without Unknown Not Learning " +
+  "Over Under Seeking Upon Returning Determined Desperate Worried Knowing Trying Seeing " +
+  "Mr Mrs Ms Dr Sgt Lt Capt Gen One Two Several Things Suddenly Eventually Initially Finally").split(" "));
+export function names(text: string) {
+  const terms = new Set<string>();
+  for (const hit of text.matchAll(/\p{Lu}[\p{L}\p{M}\d]*(?:[-'’][\p{Lu}\d][\p{L}\d]*)*(?:\s+(?:(?:of|the|and|at|de|da|in)\s+)?\p{Lu}[\p{L}\p{M}\d]*(?:[-'’][\p{Lu}\d][\p{L}\d]*)*)*/gu)) {
+    const parts = hit[0].split(/\s+/);
+    const words = parts.filter(w => /^\p{Lu}/u.test(w) && !common.has(w));
+    for (const w of words) terms.add(w);
+    if (words.length > 1) terms.add(parts.slice(parts.indexOf(words[0])).join(" "));
+  }
+  return [...terms];
+}
+
+function selected(ep: Episode) {
+  return ep.sources.wikipedia.words >= 80 ? "wikipedia" : "fandom";
+}
+
+// Use all episodes for the index only. Short TVmaze descriptions and non-selected
+// Fandom text can corroborate an earlier introduction missing from a Wikipedia table.
+// Process Fandom fallbacks last so a lone hint cannot advance a documented debut.
+export function firstAppearances(episodes: Episode[]) {
+  const first = new Map<string, number>();
+  function indexText(text: string, index: number) {
+    for (const line of plot(text).lines) {
+      if (hints(line)) continue;
+      for (const term of names(line)) if (!first.has(term)) first.set(term, index);
+    }
+  }
+  episodes.forEach((ep, i) => {
+    indexText(ep.sources.wikipedia.text, i);
+    indexText(ep.sources.tvmaze.text, i);
+    if (selected(ep) === "wikipedia") indexText(ep.sources.fandom.text, i);
+  });
+  episodes.forEach((ep, i) => {
+    if (selected(ep) === "fandom") indexText(ep.sources.fandom.text, i);
+  });
+  return first;
+}
+
+const timelines = new WeakMap<Audit, Map<string, number>>();
+
+export function prepare(audit: Audit, stop: Stop) {
+  // No episode number means no unambiguous stop position (Gary or El Camino).
+  const episodes = audit.episodes.filter(ep => ep.episode !== null)
+    .sort((a,b) => a.season - b.season || a.episode! - b.episode!);
+  const end = episodes.findIndex(ep => tag(ep) === tag(stop));
+  if (end < 0 || !Object.hasOwn(lengths, stop.length)) throw new Error("Invalid stop point or length.");
+  const first = timelines.get(audit) ?? firstAppearances(episodes);
+  timelines.set(audit, first);
+  const dropped: { episode: string; reason: string; sentence?: number }[] = [];
+  const sources = episodes.slice(0, end + 1).map((ep, index) => {
+    const episode = tag(ep);
+    const provider = selected(ep);
+    const source = ep.sources[provider];
+    const { lines, clipped } = plot(source.text);
+    if (clipped) dropped.push({ episode, reason: "non-plot section" });
+    const passages = lines.flatMap((text, n) => {
+      const reason = hints(text) ? "forward reference or metadata" :
+        names(text).some(t => (first.get(t) ?? index) > index) ? "later name or event" : "";
+      if (reason) {
+        dropped.push({ episode, sentence: n + 1, reason });
+        return [];
+      }
+      return [{ id: episode + "." + (n + 1), text }];
+    });
+    return { episode, provider, url: source.url, license: source.license,
+      revision: "revision" in source ? source.revision : null, passages };
+  });
+  return { stop: { ...stop, show: audit.show }, sources, dropped };
+}
+export type Input = ReturnType<typeof prepare>;
+
+export async function loadShow(root: string, show: string): Promise<Audit> {
+  const file = showFile(show);
+  const audit = JSON.parse(await readFile(join(root, "data", "audit", file + ".json"), "utf8")) as Audit;
+  if (showFile(audit.show) !== file) throw new Error("Audit file does not match requested show.");
+  return audit;
+}

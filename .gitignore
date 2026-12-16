@@ -43,3 +43,7 @@ next-env.d.ts
 # Episode summary audit
 /data/audit/*.json
 /scripts/audit/node_modules/
+
+# Recap test records contain licensed source passages
+/data/recap-test/*.json
+/data/recap-test/*.json.tmp
