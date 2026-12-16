@@ -61,6 +61,10 @@ function SeasonGroups({ lines, stop }: { lines: Recap["lines"]; stop: string }) 
             <Reminders people={line.introductions}/>
           </div>)}
       </section>)}
+    {!highlight && <div className="left-off">
+      <h3>Where you left off</h3>
+      <p><span>{stop}</span>No verified summary was available for this episode.</p>
+    </div>}
   </article>;
 }
 
@@ -69,23 +73,46 @@ export default function Reader({choice}: {choice: Choice}) {
   const [error, setError] = useState("");
   const [paused, setPaused] = useState(false);
   const [attempt,setAttempt] = useState(0);
+  const [progress,setProgress] = useState("Reading episodes");
   useEffect(()=>{
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    const scope = new AbortController();
+    let poll: ReturnType<typeof setTimeout>;
+    let job = "";
+    const deadline = setTimeout(()=>{
+      scope.abort();
+      clearTimeout(poll);
+      setError("This recap took too long. Please try again.");
+    },300_000);
     const load = async () => {
+      const signal = AbortSignal.any([scope.signal,AbortSignal.timeout(20_000)]);
       try {
-        const res = await fetch("/api/recap", {method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify(choice),signal:abort.signal});
+        const res = job
+          ? await fetch("/api/recap?job="+encodeURIComponent(job),{signal,cache:"no-store"})
+          : await fetch("/api/recap",{method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify(choice),signal});
         const json = await res.json();
-        if (abort.signal.aborted) return;
-        if (res.status === 202 && json.pending) { timer = setTimeout(load, 3000); return; }
+        if (scope.signal.aborted) return;
+        if (res.status === 202 && json.pending && typeof json.job === "string" && json.job) {
+          job = json.job;
+          setProgress(json.stage==="checking" ? "Checking facts" :
+            json.stage==="writing" ? "Writing recap" : "Reading episodes");
+          poll = setTimeout(load,3000);
+          return;
+        }
+        clearTimeout(deadline);
         if (json.paused) { setPaused(true); return; }
-        if(!res.ok) {setError(json.error ?? "Please refresh the page and try again.");return;}
+        if (res.status!==200 || !Array.isArray(json.lines)) {
+          setError(json.error || "The recap service returned an unexpected response.");
+          return;
+        }
         setRecap(json);
-      } catch { if(!abort.signal.aborted) setError("Couldn’t load your recap. Please check your connection."); }
+      } catch {
+        clearTimeout(deadline);
+        if (!scope.signal.aborted) setError("We lost contact with the recap service. Please try again.");
+      }
     };
-    timer = setTimeout(load, 0);
-    return ()=>{clearTimeout(timer);abort.abort();};
+    poll = setTimeout(load,0);
+    return ()=>{clearTimeout(poll);clearTimeout(deadline);scope.abort();};
   },[choice,attempt]);
   const path = recapPath(choice);
   return <>
@@ -98,8 +125,8 @@ export default function Reader({choice}: {choice: Choice}) {
       <h2>New recaps are paused for today.</h2>
       <p>Saved recaps are still available. Try another length or come back after midnight Toronto time.</p>
     </div>
-    : error ? <div className="empty" role="alert"><p>{error}</p><button onClick={()=>{setError("");setAttempt(attempt+1);}}>Try again</button></div>
-    : !recap ? <div className="loading" role="status"><div className="glow"/>Preparing your recap…<p>New recaps take a moment to write and verify.</p></div>
+    : error ? <div className="empty" role="alert"><p>{error}</p><button onClick={()=>{setError("");setProgress("Reading episodes");setAttempt(attempt+1);}}>Try again</button></div>
+    : !recap ? <div className="loading" role="status"><div className="glow"/>{progress}…<p>You can leave this page and return to the same recap.</p></div>
     : <>
       <SeasonGroups lines={recap.lines} stop={episodeId(choice)}/>
       {!!recap.others?.length && <section className="cast">

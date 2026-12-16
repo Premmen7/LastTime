@@ -44,6 +44,7 @@ async function main() {
   await transaction(async db => {
     await db.query("select pg_advisory_xact_lock(767791022)");
     await db.query(readFileSync("supabase/migrations/001_lasttime.sql", "utf8"));
+    await db.query(readFileSync("supabase/migrations/002_recap_jobs.sql", "utf8"));
     for (const show of catalog) {
       await db.query(`insert into lasttime.shows(slug,seasons,episodes,audit,coverage)
         values ($1,$2,$3,$4,$5) on conflict (slug) do update set seasons=excluded.seasons,

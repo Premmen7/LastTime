@@ -25,7 +25,30 @@ export async function cached(key: string, db: Reader = database()): Promise<Reca
   return result.rows[0]?.recap;
 }
 
-type Reservation = { id: string } | { hit: Recap } | { pending: true } | Limit;
+type Reservation = { id: string } | { hit: Recap } | { pending: string } | Limit;
+export type Progress = "reading" | "writing" | "checking";
+export type Failure = "verification" | "timeout" | "api" | "database" | "internal";
+
+// A killed function cannot run a finally block. Reap expired leases on
+// polling and admission, even when the original visitor has closed the tab.
+async function expire(db: Reader, id?: string) {
+  await db.query(`with expired as (
+    update lasttime.reservations set stage='failed', failure='timeout', finished=now(), lease_until=null
+    where lease_until<=now() and ($1::text is null or id=$1) returning id
+  ) update lasttime.costs set status='failed' where status='pending' and id in (select id from expired)`,[id ?? null]);
+}
+
+export async function status(id: string, db: Reader = database()) {
+  const read = async () => (await db.query<{
+    stage: Progress | "complete" | "failed"; failure: Failure; expired: boolean; cache_key: string;
+  }>("select stage,failure,lease_until<=now() expired,cache_key from lasttime.reservations where id=$1",[id])).rows[0];
+  let row = await read();
+  if (row?.expired) { await expire(db,id); row = await read(); }
+  if (!row) return;
+  if (row.stage === "complete") return { recap: await cached(row.cache_key,db) };
+  if (row.stage === "failed") return { failure: row.failure };
+  return { stage: row.stage };
+}
 
 // Caller holds a short transaction. Serialize admission across all replicas,
 // then release the database connection before any model request.
@@ -33,27 +56,29 @@ export async function reserve(db: PoolClient, key: string, visitor: string, ip: 
   await db.query("select pg_advisory_xact_lock(767791022)");
   const hit = await cached(key, db);
   if (hit) return { hit };
+  await expire(db);
   await db.query(`delete from lasttime.reservations
     where created < ${midnight} and created <= now() - interval '1 hour'`);
   const visitorHash = digest(visitor);
   const ipHash = digest(ip.replace(/^::ffff:/i, ""));
   const { rows: [counts] } = await db.query<{
-    busy: boolean; daily: number; visitor_retry: number | null; ip_retry: number | null;
+    busy: string | null; daily: number; visitor_retry: number | null; ip_retry: number | null;
   }>(`
-    select bool_or(cache_key=$1 and lease_until>now()) as busy,
-      count(*) filter (where created >= ${midnight})::int as daily,
+    select max(id) filter(where cache_key=$1 and lease_until>now()) as busy,
+      count(*) filter (where created >= ${midnight} and (stage<>'failed' or exists
+        (select 1 from lasttime.costs c where c.id=r.id and c.usd>0)))::int as daily,
       (array_agg(ceil(extract(epoch from created + interval '1 hour' - now()))::int order by created desc)
-        filter (where visitor=$2 and created>now()-interval '1 hour'))[$4::int] as visitor_retry,
+        filter (where stage<>'failed' and visitor=$2 and created>now()-interval '1 hour'))[$4::int] as visitor_retry,
       (array_agg(ceil(extract(epoch from created + interval '1 hour' - now()))::int order by created desc)
-        filter (where ip=$3 and created>now()-interval '1 hour'))[$4::int] as ip_retry
-    from lasttime.reservations`, [key, visitorHash, ipHash, hourlyLimit]);
-  if (counts.busy) return { pending: true };
+        filter (where stage<>'failed' and ip=$3 and created>now()-interval '1 hour'))[$4::int] as ip_retry
+    from lasttime.reservations r`, [key, visitorHash, ipHash, hourlyLimit]);
+  if (counts.busy) return { pending: counts.busy };
   if (counts.daily >= dailyLimit) return { limit: "daily" };
   const retry = Math.max(counts.visitor_retry ?? 0, counts.ip_retry ?? 0);
   if (retry) return { limit: "hourly", retry };
   const id = randomUUID();
-  await db.query(`insert into lasttime.reservations(id, visitor, ip, cache_key, lease_until)
-    values ($1,$2,$3,$4,now()+interval '6 minutes')`, [id, visitorHash, ipHash, key]);
+  await db.query(`insert into lasttime.reservations(id, visitor, ip, cache_key, lease_until,stage)
+    values ($1,$2,$3,$4,now()+interval '285 seconds','reading')`, [id, visitorHash, ipHash, key]);
   return { id };
 }
 
@@ -63,15 +88,14 @@ export async function recordCost(db: Reader, id: string, usd: number, status: "p
     on conflict (id) do update set usd=excluded.usd, status=excluded.status`, [id, usd, status]);
 }
 
-export async function finish(db: PoolClient, id: string, usd: number, document?: { recap: Recap }) {
-  if (!document && !usd) {
-    await db.query("delete from lasttime.reservations where id=$1", [id]);
-    return;
-  }
+export async function finish(db: PoolClient, id: string, usd: number, document?: { recap: Recap },
+  failure: Failure = "internal") {
+  const claimed = await db.query(`update lasttime.reservations set stage=$2, failure=$3, finished=now(),lease_until=null
+    where id=$1 and lease_until>now() returning id`,[id,document ? "complete" : "failed",document ? null : failure]);
+  if (!claimed.rowCount) { await expire(db,id); return; }
   if (document) await db.query(`insert into lasttime.recaps(cache_key,document)
     select cache_key,$2::jsonb from lasttime.reservations where id=$1 on conflict do nothing`, [id, document]);
-  await recordCost(db, id, usd, document ? "complete" : "failed");
-  await db.query("update lasttime.reservations set lease_until=null where id=$1", [id]);
+  if (usd || document) await recordCost(db, id, usd, document ? "complete" : "failed");
 }
 
 export async function reportProblem(key: string, reason: string, note: string, db: Reader = database()) {

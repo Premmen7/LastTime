@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { database } from "../../src/lib/database";
-import { cached, dailyLimit, digest, finish, recordCost, reportProblem, reserve, todayUsage } from "../../src/lib/usage";
+import { cached, dailyLimit, digest, finish, recordCost, reportProblem, reserve, status, todayUsage } from "../../src/lib/usage";
 import { shows } from "../../src/lib/catalog";
 import type { Audit } from "../audit/collect";
 import { prepare } from "../recap/sources";
@@ -32,10 +32,12 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     const key = "wednesday-S1E1-short", ip = "192.0.2.10";
     const slot = await reserve(db, key, "one", ip);
     assert.ok("id" in slot);
-    assert.deepEqual(await reserve(db, key, "other", ip), { pending:true });
+    assert.deepEqual(await reserve(db, key, "other", ip), { pending:slot.id });
+    assert.deepEqual(await status(slot.id,db),{stage:"reading"});
     await recordCost(db, slot.id, 0.001, "pending");
     const recap = {lines:[{tag:"S1E1",text:"Test."}],credits:[]};
     await finish(db, slot.id, 0.023, {recap});
+    assert.deepEqual(await status(slot.id,db),{recap});
     assert.deepEqual(await cached(key, db), recap);
     assert.equal(await reportProblem(key, "mistake", "test", db), true);
     assert.equal(await reportProblem("not-saved", "mistake", "test", db), false);
@@ -45,11 +47,24 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     const paid = await reserve(db, "paid", "two", ip);
     assert.ok("id" in paid);
     await finish(db, paid.id, 0.003);
+    assert.deepEqual(await status(paid.id,db),{failure:"internal"});
+    const killed = await reserve(db,"killed","two",ip);
+    assert.ok("id" in killed);
+    await recordCost(db,killed.id,0.004,"pending");
+    await db.query("update lasttime.reservations set lease_until=now()-interval '1 second' where id=$1",[killed.id]);
+    assert.deepEqual(await status(killed.id,db),{failure:"timeout"});
+    await finish(db,killed.id,0.004,{recap});
+    assert.equal(await cached("killed",db),undefined);
+    assert.equal((await db.query("select status from lasttime.costs where id=$1",[killed.id])).rows[0].status,"failed");
     const usage = await todayUsage(db);
     assert.equal(usage.completed, 1);
-    assert.equal(usage.usd, 0.026);
+    assert.equal(usage.usd, 0.030);
     await db.query(`insert into lasttime.reservations(id,visitor,ip)
       select 'ip'||n,'v'||n,$1 from generate_series(1,8) n`,[digest(ip)]);
+    await db.query(`insert into lasttime.reservations(id,visitor,ip)
+      select 'v2'||n,$1,'ip2'||n from generate_series(1,9) n`,[digest("two")]);
+    assert.ok("id" in await reserve(db,"killed","two",ip));
+    assert.deepEqual(await reserve(db,"next","two","192.0.2.12"),{limit:"hourly",retry:3600});
     assert.deepEqual(await reserve(db, "ip", "fresh", "::ffff:"+ip), {limit:"hourly",retry:3600});
     await db.query(`insert into lasttime.reservations(id,visitor,ip)
       select 'visitor'||n,$1,'ip'||n from generate_series(1,10) n`,[digest("browser")]);

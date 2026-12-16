@@ -30,7 +30,7 @@ async function main() {
     const selected = checker === "sonnet" ? sonnet : model;
     const run = await runLive(input, path, key, batch ? models : [selected]);
     for (const name of batch ? models : [selected] as const) {
-      if (!run.results[name]?.recap) throw new Error("Incomplete verified season, character or stop coverage for " + slug(stop));
+      if (!run.results[name]?.recap) throw new Error("Fewer than three verified plot sentences for " + slug(stop));
     }
     if (!batch) console.log(run.results[selected]!.recap!.join("\n"));
   });

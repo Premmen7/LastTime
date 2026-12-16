@@ -2,3 +2,6 @@
 data/
 scripts/audit/node_modules/
 supabase/.temp/
+node_modules/
+.next/
+*.tsbuildinfo

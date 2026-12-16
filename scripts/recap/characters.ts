@@ -44,72 +44,42 @@ export function inventory(input: Input, plot: Point[]) {
   return { inRecap: terms(plot), recent: terms(input.sources.slice(-4).flatMap(s => s.passages)) };
 }
 
-// Retry with the earliest passages for the unresolved names plus any evidence
-// the verifier cited under the wrong tag. Re-check all proposals from scratch.
-function repairEvidence(input: Input, missing: string[], reviews: Review[]) {
-  const rejected = reviews.flat().filter(r => !r.kept);
-  const ids = new Set(rejected.flatMap(r => r.claims.flatMap(c => c.evidence)));
-  const selected = new Set(input.sources.flatMap(s => s.passages).filter(p => ids.has(p.id)));
-  for (const name of missing) {
-    const re = pattern([name]);
-    for (const s of occurrences(input, name).slice(0, 4)) {
-      for (const p of s.passages.filter(p => p.text.search(re) >= 0).slice(0, 3)) selected.add(p);
-    }
-  }
-  return input.sources.flatMap(s => s.passages).filter(p => selected.has(p));
-}
-
-export async function introduce(input: Input, plot: Point[], ask: Ask, previous?: Guide): Promise<Guide> {
+export async function introduce(input: Input, plot: Point[], ask: Ask): Promise<Guide> {
   const focus = input.sources.slice(-4).map(s => s.episode);
   const list = inventory(input, plot);
-  const required = new Set(previous?.missing ?? [...list.inRecap, ...list.recent]);
-  const characters = [...(previous?.characters ?? [])];
-  const reviews = [...(previous?.reviews ?? [])];
-  let missing = previous?.missing ?? [];
+  const required = new Set([...list.inRecap, ...list.recent]);
+  const characters: Character[] = [];
   const tokens = (c: Candidate) => [c.name, ...c.aliases].flatMap(n => [n, ...names(n)]);
-  for (let attempt = reviews.length; attempt < 3; attempt++) {
-    const task = attempt
-      ? "Repair ONLY the listed missing entries. Copy the shortest explicit role or relationship from the earliest " +
-        "matching passage. Use its exact spelling as name. Preserve the listed short form as an alias for the same " +
-        "person. Never infer age, affiliation or motives. "
-      : "Build a concise character guide for a returning viewer. Inventory EVERY named person in the verified recap, " +
+  const task = "Build a concise character guide for a returning viewer. Inventory EVERY named person in the verified recap, " +
       "then independently inspect EACH focus episode (three preceding episodes plus stop). Include every major participant " +
       "in its main and parallel storylines even if omitted from the recap, including decisive flashbacks. " +
       "Account for EVERY candidate token in both lists, including minor characters named in older plot lines. ";
-    const response = await ask("cast", boundary + task +
-      "Put only non-character tokens (places, objects, ordinary words, organizations) in nonPeople. " +
-      "One entry per person. Use the exact short name in the recap " +
-      "or source. Give aliases only for explicit alternative names of that same person in the passages (including full names). " +
-      "Distinguish relatives with similar names. Never use a shared surname alone as an alias. " +
-      "Description is a short noun phrase of 2–8 words that completes 'NAME is ...', no period. Prefer an occupation, " +
-      "relationship or distinctive role at introduction. Avoid plot spoilers, later revelations, or endings. " +
-      "When no job or relationship is given, identify them by a specific action, e.g. 'the witness who called for help'. " +
-      "Use the earliest clear evidence. Set episode to the ONE episode (e.g. S1E3) supporting the whole identification " +
-      "and containing that exact name. Do not guess.",
-      { through: tag(input.stop), focus, plot,
-        passages: attempt ? repairEvidence(input, missing, reviews) : input.sources.flatMap(s => s.passages),
-        candidates: attempt ? {missing} : list });
-    const draft: Candidate[] = response.characters;
-    if (!Array.isArray(draft)) throw new Error("Missing cast response");
-    for (const word of response.nonPeople) {
-      if (!reviews.flat().some(r => r.text.startsWith(word + " is "))) required.delete(word);
-    }
-    const relevant = draft.filter(c => !attempt || tokens(c).some(n => missing.includes(n)));
-    for (const c of relevant) required.add(c.name);
-    const candidates = relevant.map(c => identify(input, c))
-      .filter((c): c is Character => !!c);
-    const claims = candidates.map(c => ({ episode: c.episode, text: c.name + " is " + c.description + "." }));
-    const results = review(input, claims, claims.length ? await check(input, claims, ask) : []);
-    reviews.push(results);
-    results.forEach((row,i) => {
-      const c = candidates[i];
-      if (row.kept && !characters.some(other => other.name === c.name || other.aliases.includes(c.name)))
-        characters.push(c);
-    });
-    missing = [...required].filter(name => !characters.some(c => tokens(c).includes(name)));
-    if (!missing.length) break;
-  }
-  return { characters, reviews, missing };
+  const response = await ask("cast", boundary + task +
+    "Put only non-character tokens (places, objects, ordinary words, organizations) in nonPeople. " +
+    "One entry per person. Use the exact short name in the recap " +
+    "or source. Give aliases only for explicit alternative names of that same person in the passages (including full names). " +
+    "Distinguish relatives with similar names. Never use a shared surname alone as an alias. " +
+    "Description is a short noun phrase of 2–8 words that completes 'NAME is ...', no period. Prefer an occupation, " +
+    "relationship or distinctive role at introduction. Avoid plot spoilers, later revelations, or endings. " +
+    "When no job or relationship is given, identify them by a specific action, e.g. 'the witness who called for help'. " +
+    "Use the earliest clear evidence. Set episode to the ONE episode (e.g. S1E3) supporting the whole identification " +
+    "and containing that exact name. Do not guess.",
+    { through: tag(input.stop), focus, plot,
+      passages: input.sources.flatMap(s => s.passages), candidates: list });
+  const draft: Candidate[] = response.characters;
+  if (!Array.isArray(draft)) throw new Error("Missing cast response");
+  for (const word of response.nonPeople) required.delete(word);
+  for (const c of draft) required.add(c.name);
+  const candidates = draft.map(c => identify(input,c)).filter((c): c is Character => !!c);
+  const claims = candidates.map(c => ({ episode: c.episode, text: c.name + " is " + c.description + "." }));
+  const results = review(input, claims, claims.length ? await check(input, claims, ask) : []);
+  results.forEach((row,i) => {
+    const c = candidates[i];
+    if (row.kept && !characters.some(other => other.name === c.name || other.aliases.includes(c.name)))
+      characters.push(c);
+  });
+  const missing = [...required].filter(name => !characters.some(c => tokens(c).includes(name)));
+  return { characters, reviews: [results], missing };
 }
 
 export function annotate(plot: Point[], cast: Character[]) {

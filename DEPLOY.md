@@ -12,6 +12,8 @@ Use Node.js 24 in the repository root. The commands below deploy the local check
 
 ## 2. Vercel
 
+For an existing project, apply [002_recap_jobs.sql](supabase/migrations/002_recap_jobs.sql) in the Supabase SQL editor before deploying the job worker. Fresh setup runs both migrations. The recap route needs Fluid compute and uses a 300-second function limit. Its POST starts work after responding. GET only polls the job by ID.
+
 1. Run `npx vercel@latest login`, then [`npx vercel@latest link`](https://vercel.com/docs/cli/link). Choose your account, create a new project named `lasttime` and use the current directory. Keep the Next.js defaults and Node.js 24.
 2. In the project's [Environment Variables](https://vercel.com/docs/environment-variables/managing-environment-variables), add the three values above for **Production**. Mark them sensitive. Keep system environment variables exposed to the application so it can detect Vercel. Use a separate database and credentials for previews if needed.
 3. Run [`npx vercel@latest --prod`](https://vercel.com/docs/cli/deploy) when ready to publish. Open the production URL, check for 20 shows, and sign in at `/admin`. Opening a saved recap twice should leave the cost unchanged.

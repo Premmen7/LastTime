@@ -47,7 +47,7 @@ test("recency targets reserve every season, including stops near a season bounda
   }
 });
 
-test("a filtered season requires a checked replacement in order, or delivery is blocked", async () => {
+test("a repaired season still needs at least three verified plot lines overall", async () => {
   const input = prepare(await loadShow(root, "Severance"), {show: "Severance", season: 2, episode: 1, length: "short"});
   for (const valid of [true, false]) {
     const ask = (purpose: string): Ask => async (stage, _prompt, payload) => {
@@ -58,12 +58,13 @@ test("a filtered season requires a checked replacement in order, or delivery is 
       }
       if (stage === "generate") return { points: [
         { episode: "S1E1", text: "Unsupported." }, { episode: "S2E1", text: "Mark wakes." },
+        { episode: "S2E1", text: "Mark walks." },
       ] };
-      return { verdicts: [verdict(0, []), verdict(1, ["S2E1.1"])] };
+      return { verdicts: [verdict(0, []), verdict(1, ["S2E1.1"]),verdict(2, ["S2E1.1"])] };
     };
     const {complete, rows} = await evaluatePlot(input, fresh(input), sonnet, ask, async () => {});
     assert.equal(complete, valid);
-    if (complete) assert.deepEqual(render(input, rows), ["[S1E9] Mark returns.", "[S2E1] Mark wakes."]);
+    if (complete) assert.deepEqual(render(input, rows), ["[S1E9] Mark returns.", "[S2E1] Mark wakes.", "[S2E1] Mark walks."]);
   }
 });
 
@@ -170,19 +171,61 @@ test("a single shared repair sees only the final episode and each checker rechec
       }
       if (stage === "generate") return { points: [
         { episode: "S1E1", text: "Mark is promoted." }, { episode: "S1E5", text: "Unsupported claim." },
+        { episode: "S1E1", text: "Mark works." },
       ] };
-      return { verdicts: [verdict(0, ["S1E1.1"]), verdict(1, [])] };
+      return { verdicts: [verdict(0, ["S1E1.1"]), verdict(1, []),verdict(2, ["S1E1.1"])] };
     };
     for (const checker of [model, sonnet, model] as const) {
       const {complete, rows} = await evaluatePlot(input, run, checker, ask, async () => {});
       assert.equal(complete, repairValid);
-      if (complete) assert.deepEqual(render(input, rows), ["[S1E1] Mark is promoted.", "[S1E5] Helly returns to work."]);
+      if (complete) assert.deepEqual(render(input, rows), ["[S1E1] Mark is promoted.", "[S1E1] Mark works.", "[S1E5] Helly returns to work."]);
     }
     assert.deepEqual(stages, ["draft", model, "repair", "repair-" + model, sonnet, "repair-" + sonnet]);
   }
 });
 
 const probePath = (i: number) => join(root, "data", "recap-test", "probe-" + i + ".json");
+test("one stop repair can recover two missing sentences without accepting an unsupported spare", async () => {
+  const input = prepare(await loadShow(root,"Wednesday"),
+    {show:"Wednesday",season:1,episode:3,length:"short"});
+  let repairs = 0;
+  const ask = (purpose:string): Ask => async (stage,prompt) => {
+    if (purpose === "draft") return {points:[{episode:"S1E1",text:"Wednesday arrives."}]};
+    if (purpose === "repair") {
+      repairs++;
+      assert.match(prompt,/Aim for 3 concise points/);
+      return {points:["She walks.","She runs.","She stops."].map(text=>({episode:"S1E3",text}))};
+    }
+    assert.equal(stage,"check");
+    if (purpose === sonnet) return {verdicts:[verdict(0,["S1E1.1"])]};
+    return {verdicts:[verdict(0,["S1E3.1"]),verdict(1,[]),verdict(2,["S1E3.1"])]};
+  };
+  const result = await evaluatePlot(input,fresh(input),sonnet,ask,async()=>{});
+  assert.equal(repairs,1);
+  assert.equal(result.complete,true);
+  assert.deepEqual(result.rows.map(r=>r.text),["Wednesday arrives.","She walks.","She stops."]);
+});
+test("three supported lines survive one-line seasons, a failed stop repair and unavailable cast", async () => {
+  const input = prepare(await loadShow(root,"Severance"),
+    {show:"Severance",season:2,episode:3,length:"standard"});
+  const events: {section:string;retries:number;reason:string}[] = [];
+  let repairs = 0, cast = 0;
+  const ask = (purpose:string): Ask => async stage => {
+    if (purpose === "characters") { cast++; throw new Error("Anthropic cast returned HTTP 503."); }
+    if (purpose === "repair") { repairs++; throw new Error("Anthropic generate returned HTTP 503."); }
+    if (stage === "generate") return {points:[
+      {episode:"S1E1",text:"Mark works."}, {episode:"S2E1",text:"Mark wakes."},
+      {episode:"S2E2",text:"Mark walks."}, {episode:"S2E3",text:"Unsupported."}]};
+    return {verdicts:[verdict(0,["S1E1.1"]),verdict(1,["S2E1.1"]),verdict(2,["S2E2.1"]),verdict(3,[])]};
+  };
+  const result = await evaluate(input,fresh(input),sonnet,ask,async()=>{},e=>events.push(e));
+  assert.deepEqual(result.recap,["[S1E1] Mark works.","[S2E1] Mark wakes.","[S2E2] Mark walks."]);
+  assert.equal(repairs,1);
+  assert.equal(cast,1);
+  assert.ok(events.some(e=>e.section==="plot" && e.reason.includes("missing evidence")));
+  assert.ok(events.some(e=>e.section==="stop" && e.retries===1));
+  assert.ok(events.some(e=>e.section==="characters" && e.retries===0));
+});
 test("character reminders use the first safe source mention and appear only once", async () => {
   const input = prepare(await loadShow(root, "Breaking Bad"),
     { show: "Breaking Bad", season: 4, episode: 10, length: "standard" });
@@ -208,7 +251,7 @@ test("character reminders use the first safe source mention and appear only once
   assert.deepEqual(others, []);
 });
 
-test("the cast pass covers parallel storylines and rejects unsupported descriptions after retry", async () => {
+test("the cast pass drops unverified descriptions without a retry", async () => {
   const input = prepare(await loadShow(root, "Breaking Bad"),
     { show:"Breaking Bad", season:4, episode:10, length:"short" });
   const plot = [{ episode:"S4E10", text:"Gus poisons the cartel." }];
@@ -222,22 +265,20 @@ test("the cast pass covers parallel storylines and rejects unsupported descripti
       attempts++;
       const payload = body as {focus:string[]; passages:unknown[]};
       assert.deepEqual(payload.focus, ["S4E7","S4E8","S4E9","S4E10"]);
-      if (attempts === 1) assert.deepEqual(payload.passages, input.sources.flatMap(s=>s.passages));
-      else assert.ok(payload.passages.length < input.sources.flatMap(s=>s.passages).length);
-      if (attempts === 2) assert.deepEqual((body as {candidates:{missing:string[]}}).candidates.missing.sort(),["Hank","Ted"]);
+      assert.deepEqual(payload.passages, input.sources.flatMap(s=>s.passages));
       return { nonPeople:recent.filter(n=>!["Hank","Gus","Ted"].includes(n)),
-        characters: attempts === 1 ? [gus,bad] : attempts === 2 ? [ted,bad] : [bad] };
+        characters: [gus,bad,ted] };
     }
     assert.equal(stage,"check");
-    return {verdicts:attempts === 3 ? [verdict(0,[])] : [verdict(0,[attempts===1 ? "S2E11.1" : "S2E7.1"]),verdict(1,[])]};
+    return {verdicts:[verdict(0,["S2E11.1"]),verdict(1,[]),verdict(2,["S2E7.1"])]};
   });
-  assert.equal(attempts,3);
+  assert.equal(attempts,1);
   assert.deepEqual(guide.missing,["Hank"]);
   assert.deepEqual(annotate(plot,guide.characters).others,
     [{name:"Ted",description:"Skyler's former boss",first:"S2E7"}]);
 });
 
-test("a second distinct earlier-season line must survive the same checker", async () => {
+test("a second earlier-season line is checked once when there are only two lines", async () => {
   const input = prepare(await loadShow(root, "Severance"),
     {show:"Severance", season:2, episode:1, length:"standard"});
   for (const valid of [true,false]) {
@@ -247,6 +288,7 @@ test("a second distinct earlier-season line must survive the same checker", asyn
       if (stageName === "characters") return {verdicts:[verdict(0,["S1E1.1"])]};
       if (stageName.startsWith("repair")) {
         if (stage === "generate") {
+          if ((body as {through:string}).through === "S2E1") return {points:[]};
           assert.equal((body as {count:number}).count,1);
           return {points:[{episode:"S1E9",text:"Mark returns."}]};
         }
