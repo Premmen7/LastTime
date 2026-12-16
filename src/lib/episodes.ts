@@ -1,12 +1,13 @@
 import "server-only";
-import { loadShow } from "../../scripts/recap/sources";
+import { database } from "./database";
 import { findShow, sizes, type Choice, type Selection } from "./catalog";
 
 export async function numbered(slug: string) {
   if (!findShow(slug)) return [];
-  const audit = await loadShow(process.cwd(), slug);
-  return audit.episodes.flatMap(e => e.episode === null ? [] :
-    [{ season: e.season, episode: e.episode, title: e.title }]);
+  type Episode = { season: number; episode: number; title: string };
+  const { rows } = await database().query<{episodes: Episode[]}>(
+    "select episodes from lasttime.shows where slug=$1 and coverage>=0.8", [slug]);
+  return rows[0]?.episodes ?? [];
 }
 
 export function validSelection(v: unknown): v is Selection {

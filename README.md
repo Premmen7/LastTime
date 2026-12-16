@@ -1,20 +1,9 @@
 # LastTime
 
-The local server uses the five show audits in `data/audit/`. Set `ANTHROPIC_API_KEY` and a strong, unique `ADMIN_PASSWORD` in the ignored `.env.local` file. Open [Admin](http://127.0.0.1:3000/admin) to see estimated USD spend for today. Sign-in is disabled if the password is missing. Sessions expire after one hour.
+LastTime makes spoiler-safe recaps through a selected episode. See [DEPLOY.md](DEPLOY.md) for Supabase setup and Vercel deployment. After database setup, run `npm run dev` and open [LastTime](http://127.0.0.1:3000).
 
-## Recap limits and costs
-
-- A new generation needs an available slot for both the visitor cookie and the connecting IP. Each gets 10 in a rolling hour. The site gets 200 per calendar day in Toronto. Cached recaps and concurrent requests for the same recap use no extra slots.
-- Each generation counts toward the day it starts. A failure before any billed response returns the slot. Billed failures count toward both limits and spend.
-- `data/costs.json` stores one running total per generation using the model rates in `scripts/recap/engine.ts`. The initial log imports existing web recaps. The dashboard includes drafting, verification and repairs. It excludes offline script runs.
-- This setup assumes one local Node process with persistent disk. The API uses the socket address and ignores forwarded IP headers. A deployment behind a proxy needs a trusted client IP source. Multiple processes or replicas need shared atomic quota and cost storage.
-
-Run the offline tests from the repository root with `scripts/audit/node_modules/.bin/tsx --test scripts/web/usage.test.ts` after installing the audit dependencies.
-
-## Local development
-
-```bash
-npm run dev
-```
-
-Open [LastTime](http://127.0.0.1:3000) in your browser.
+- [Audit coverage](data/audit/REPORT.md) uses an 80-word plot threshold. Imports require at least 80% coverage for each show. Only numbered episodes are selectable.
+- The server checks the database cache before reserving capacity. A new recap requires available slots for both the visitor cookie and connecting IP, each limited to 10 in a rolling hour. The site allows 200 per Toronto calendar day. Concurrent requests share a database lease.
+- [Admin](http://127.0.0.1:3000/admin) shows today's estimated USD spend on web generations, including billed failures. Sessions last one hour. Unbilled failures release capacity.
+- `npm test` checks source coverage, generation and request handling with local audits. `npm run test:db` exercises the database in a transaction. Neither test makes paid model calls.
+- The offline audit and recap scripts still use ignored local files. Deployed requests never write to the filesystem.

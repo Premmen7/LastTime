@@ -64,17 +64,20 @@ export default function Reader({choice}: {choice: Choice}) {
   const [attempt,setAttempt] = useState(0);
   useEffect(()=>{
     const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
         const res = await fetch("/api/recap", {method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify(choice),signal:abort.signal});
         const json = await res.json();
+        if (abort.signal.aborted) return;
+        if (res.status === 202 && json.pending) { timer = setTimeout(load, 3000); return; }
         if (json.paused) { setPaused(true); return; }
         if(!res.ok) {setError(json.error ?? "Please refresh the page and try again.");return;}
         setRecap(json);
       } catch { if(!abort.signal.aborted) setError("Couldn’t load your recap. Please check your connection."); }
     };
-    const timer = setTimeout(load, 0);
+    timer = setTimeout(load, 0);
     return ()=>{clearTimeout(timer);abort.abort();};
   },[choice,attempt]);
   const path = recapPath(choice);

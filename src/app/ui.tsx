@@ -28,11 +28,11 @@ export function Logo() {
       <path d="M34 1.8c1.8-1.2 3.8-.3 3.8 1.8v20.8c0 2-2 3-3.8 1.8L19.5 15.9a2.3 2.3 0 0 1 0-3.8z"/>
     </svg>LastTime</Link>;
 }
-export function Poster({ show }: { show: Show }) {
+export function Poster({ show, lazy = false }: { show: Show; lazy?: boolean }) {
   // The image request goes directly to TVmaze rather than a local image optimizer.
   return <span className="poster">
     {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img src={poster(show)} alt="" width="420" height="590" referrerPolicy="no-referrer"/>
+    <img src={poster(show)} alt="" width="420" height="590" loading={lazy ? "lazy" : "eager"} referrerPolicy="no-referrer"/>
   </span>;
 }
 

@@ -46,7 +46,7 @@ export function report(results: Audit[]) {
     ...results.map(r => line(r.show, r.episodes)),
     line("**All entries**", all),
     "",
-    "TVmaze includes the unnumbered specials *Gary* and *El Camino: A Breaking Bad Movie*. Excluding them changes only these shows and the total.",
+    "The site uses numbered episodes. The table below excludes unnumbered specials and shows the affected series and total.",
     "",
     "| Numbered only | Episodes | TVmaze | Wikipedia | Fandom | Any source |",
     "|---|---:|---:|---:|---:|---:|",
@@ -58,9 +58,9 @@ export function report(results: Audit[]) {
     "",
     ...(trimmed ? ["TVmaze’s *Gary* summary has " + trimmed.words + " words, but only the first " + trimmed.plotWords +
       " describe the episode. The median uses full summary lengths. The threshold excludes the series pitch.", ""] : []),
-    "The JSON files include source URLs and license links. [TVmaze](https://www.tvmaze.com/api#licensing) and [Wikipedia](https://en.wikipedia.org/wiki/Wikipedia:Copyrights) use CC BY-SA 4.0. The five [Fandom](https://www.fandom.com/licensing) APIs report CC BY-SA without a version. Preserve attribution and check ShareAlike terms before reuse.",
+    "The JSON files include source URLs and license links. [TVmaze](https://www.tvmaze.com/api#licensing) and [Wikipedia](https://en.wikipedia.org/wiki/Wikipedia:Copyrights) use CC BY-SA 4.0. See the per-source license metadata and [Fandom licensing](https://www.fandom.com/licensing). Preserve attribution and check ShareAlike terms before reuse.",
     "",
-    "To rerun from the repository root, run `cd scripts/audit`, `npm ci` and `npx tsx index.ts`. Add `--from-json` to rebuild this report offline.",
+    "To rerun from the repository root, run `npm ci` and `npm run audit:shows`. Add `-- --from-json` to rebuild this report offline.",
     "",
   ].join("\n");
 }

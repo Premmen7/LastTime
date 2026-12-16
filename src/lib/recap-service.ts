@@ -1,44 +1,27 @@
-import { join } from "node:path";
-import { episodeId, type Choice, type Recap } from "./catalog";
-import { readFileOr } from "./local-store";
-import { recordCost, release, reserve, type Limit } from "./usage";
+import { cacheKey, type Choice, type Recap } from "./catalog";
+import { database, transaction } from "./database";
+import { cached, finish, recordCost, reserve } from "./usage";
 
-export const cachePath = (data: string, q: Choice) =>
-  join(data, "recaps", [q.slug, episodeId(q), q.length].join("-") + ".json");
-export const cached = (data: string, q: Choice) =>
-  readFileOr<{ recap: Recap } | null>(cachePath(data, q), null);
+type Generate = (choice: Choice, charge: (usd: number) => Promise<void>) => Promise<{ recap: Recap }>;
 
-type Result = { recap: Recap; cached: boolean } | Limit;
-type Generate = (q: Choice, charge: (usd: number) => void) => Promise<Recap>;
-const globalStore = globalThis as typeof globalThis & { pendingRecaps?: Map<string, Promise<Recap>> };
-const pending = globalStore.pendingRecaps ??= new Map<string, Promise<Recap>>();
-
-export async function serveRecap(data: string, q: Choice, visitor: string, ip: string,
-  generate: Generate): Promise<Result> {
-  const hit = cached(data, q);
-  if (hit) return { recap: hit.recap, cached: true };
-  const path = cachePath(data, q);
-  const running = pending.get(path);
-  if (running) return { recap: await running, cached: true };
-  const slot = reserve(data, visitor, ip);
-  if ("limit" in slot) return slot;
+export async function serveRecap(q: Choice, visitor: string, ip: string, generate: Generate) {
+  const key = cacheKey(q);
+  const hit = await cached(key);
+  if (hit) return { recap: hit, cached: true };
+  const slot = await transaction(db => reserve(db, key, visitor, ip));
+  if ("hit" in slot) return { recap: slot.hit, cached: true };
+  if (!("id" in slot)) return slot;
 
   let usd = 0;
-  const generation = generate(q, amount => {
-    usd += amount;
-    recordCost(data, slot, q, usd, "pending");
-  });
-  pending.set(path, generation);
   try {
-    const recap = await generation;
-    recordCost(data, slot, q, usd, "complete");
-    return { recap, cached: false };
+    const document = await generate(q, async amount => {
+      usd += amount;
+      await recordCost(database(), slot.id, usd, "pending");
+    });
+    await transaction(db => finish(db, slot.id, usd, document));
+    return { recap: document.recap, cached: false };
   } catch (error) {
-    // Only refund an unused reservation. Repeated paid failures must also be bounded.
-    if (usd === 0) release(data, slot.id);
-    else recordCost(data, slot, q, usd, "failed");
+    await transaction(db => finish(db, slot.id, usd));
     throw error;
-  } finally {
-    pending.delete(path);
   }
 }

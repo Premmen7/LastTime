@@ -1,0 +1,4 @@
+.env*
+data/
+scripts/audit/node_modules/
+supabase/.temp/

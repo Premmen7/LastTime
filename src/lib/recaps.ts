@@ -1,37 +1,31 @@
 import "server-only";
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
-import { client, defaultChecker, model, readKey } from "../../scripts/recap/engine";
-import { evaluate, fresh, save, verifiedRows } from "../../scripts/recap/pipeline";
-import { loadShow, prepare } from "../../scripts/recap/sources";
-import type { Recap, Choice } from "./catalog";
-import { cached, cachePath, serveRecap } from "./recap-service";
+import { database } from "./database";
+import type { Audit } from "../../scripts/audit/collect";
+import { client, defaultChecker, model } from "../../scripts/recap/engine";
+import { evaluate, fresh, verifiedRows } from "../../scripts/recap/pipeline";
+import { prepare } from "../../scripts/recap/sources";
+import type { Choice } from "./catalog";
+import { serveRecap } from "./recap-service";
 
-const root = process.cwd();
-const data = join(root, "data");
-const dir = join(data, "recaps");
-export const saved = (q: Choice) => cached(data, q);
-
-async function create(q: Choice, charge: (usd: number) => void): Promise<Recap> {
-  const stop = { ...q, show: q.slug };
-  const input = prepare(await loadShow(root, q.slug), stop);
+async function create(q: Choice, charge: (usd: number) => Promise<void>) {
+  const { rows } = await database().query<{ audit: Audit }>(
+    "select audit from lasttime.shows where slug=$1 and coverage>=0.8", [q.slug]);
+  if (!rows.length) throw new Error("Missing audit");
+  const input = prepare(rows[0].audit, { ...q, show: q.slug });
   const run = fresh(input);
-  const key = await readKey(root);
+  const key = process.env.ANTHROPIC_API_KEY ?? "";
   const outcome = await evaluate(input, run, defaultChecker, purpose => client(key, async call => {
     run.calls.push({ ...call, purpose });
-    charge(call.usd);
+    await charge(call.usd);
   }, defaultChecker), async () => {});
   if (!outcome.recap) throw new Error("Season or stop coverage failed");
   const lines = verifiedRows(input, outcome).map(p => ({ tag: p.episode, text: p.text }));
   const credits = input.sources.filter(s => lines.some(l => l.tag === s.episode))
     .map(({ provider, url, episode }) => ({ provider, url, episode }));
   const recap = { lines, credits };
-  await mkdir(dir, { recursive: true });
-  // Never persist prompts or raw model responses in the web cache.
-  await save(cachePath(data, q), { ...q, created: new Date().toISOString(), generator: model,
-    checker: defaultChecker, calls: run.calls, usd: run.calls.reduce((s,c) => s+c.usd, 0), recap });
-  return recap;
+  return { ...q, created: new Date().toISOString(), generator: model, checker: defaultChecker,
+    calls: run.calls, usd: run.calls.reduce((sum, c) => sum + c.usd, 0), recap };
 }
 
 export const getRecap = (q: Choice, visitor: string, ip: string) =>
-  serveRecap(data, q, visitor, ip, create);
+  serveRecap(q, visitor, ip, create);

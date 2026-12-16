@@ -1,15 +1,8 @@
 import { load } from "cheerio";
 import { setTimeout as sleep } from "node:timers/promises";
 
-export const shows = [
-  { name: "Severance", id: 44933, wiki: "Severance (TV series)", fandom: "severance-tv" },
-  { name: "The Bear", id: 54198, wiki: "List of The Bear episodes", fandom: "the-bear" },
-  { name: "Breaking Bad", id: 169, wiki: "List of Breaking Bad episodes", fandom: "breakingbad" },
-  { name: "Arcane", id: 55138, wiki: "Arcane (TV series)", fandom: "arcane" },
-  { name: "Shōgun (2024)", id: 37336, wiki: "Shōgun (2024 TV series)", fandom: "shogun" },
-];
-
-type Show = typeof shows[number];
+import { shows, type Show } from "../../src/lib/shows.js";
+export { shows };
 type Episode = {
   id: number; season: number; number: number | null; name: string;
   type: string; url: string; summary: string | null;
@@ -110,14 +103,17 @@ async function episodeList(page: string) {
 async function wikipediaPlots(show: Show, episodes: Episode[], license: License) {
   const index = await episodeList(show.wiki);
   const lists = new Map<number, typeof index>();
-  for (const title of index.seasons) {
+  for (const title of new Set(index.seasons)) {
     const season = Number(title.split(" ").pop());
-    if (title !== show.name + " season " + season) continue;
+    if (title !== show.name + " season " + season || !episodes.some(e => e.season === season)) continue;
     lists.set(season, await episodeList(title));
   }
   return episodes.map(ep => {
     const list = ep.number === null ? index : lists.get(ep.season) ?? index;
-    const matches = list.rows.filter(row => key(row.title) === key(ep.name));
+    const normalized = (s: string) => key(s.replace(/^Chapter (?:[IVX]+|[a-z]+):\s*/i, ""));
+    const matches = list.rows.filter(row => normalized(row.title) === normalized(ep.name));
+    if (matches.length === 0 && ep.number === null)
+      return { ...summary("", index.url, license), revision: null, listUrl: index.url };
     if (matches.length !== 1) throw new Error("Check Wikipedia title: " + ep.name + " at " + list.url);
     const row = matches[0];
     return { ...summary(row.text, row.url, license), revision: row.revision, listUrl: index.url };
@@ -137,7 +133,7 @@ async function fandomTitles(site: string, show: Show) {
     });
     for (const { title } of result.query.categorymembers) {
       const normalized = key(title.replace(/ \(episode\)$/i, ""));
-      if (titles.has(normalized)) throw new Error("Ambiguous Fandom title: " + title);
+      if (titles.has(normalized) && !/\(episode\)$/i.test(title)) continue;
       titles.set(normalized, title);
     }
     cursor = result.continue?.cmcontinue ?? "";
@@ -177,7 +173,7 @@ export async function collect(show: Show, wikiLicense: License) {
   ]);
   const rows = [];
   for (const [i, ep] of episodes.entries()) {
-    const title = titles.get(key(ep.name)) ?? ep.name;
+    const title = titles.get(key(ep.name)) ?? titles.get(key(ep.name.replace(/^Chapter [^:]+:\s*/i, ""))) ?? ep.name;
     const fandom = await fandomPlot(site, title, license);
     const tvmaze = tvSummary(ep);
     const sources = { tvmaze, wikipedia: wiki[i], fandom };

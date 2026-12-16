@@ -1,0 +1,72 @@
+import { existsSync } from "node:fs";
+import { loadEnvFile } from "node:process";
+import { randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { database } from "../../src/lib/database";
+import { cached, dailyLimit, digest, finish, recordCost, reportProblem, reserve, todayUsage } from "../../src/lib/usage";
+import { shows } from "../../src/lib/catalog";
+import type { Audit } from "../audit/collect";
+import { prepare } from "../recap/sources";
+
+if (existsSync(".env.local")) loadEnvFile(".env.local");
+
+test("database catalog, cache, billing, reports, limits and lease are consistent", async () => {
+  const pool = database();
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    // Synthetic writes are never committed. Use an isolated schema so real
+    // reservations cannot affect boundary tests or be changed by them.
+    const schema = "qa_" + randomUUID().replaceAll("-", "");
+    await client.query("create schema " + schema);
+    const { rows } = await client.query("select slug, coverage, seasons from lasttime.shows");
+    for (const show of shows) assert.ok(rows.some(r => r.slug===show.slug && Number(r.coverage)>=0.8 && r.seasons>0));
+    const data = await client.query<{audit:Audit}>("select audit from lasttime.shows where slug='wednesday'");
+    assert.equal(prepare(data.rows[0].audit, { show:"Wednesday",season:1,episode:1,length:"short" }).sources.length, 1);
+    for (const table of ["recaps","reports","costs","reservations"]) {
+      await client.query(`create table ${schema}.${table} (like lasttime.${table} including all)`);
+    }
+    const db = Object.create(client);
+    db.query = (sql: string, params?: unknown[]) => client.query(sql.replaceAll("lasttime.", schema+"."), params);
+    const key = "wednesday-S1E1-short", ip = "192.0.2.10";
+    const slot = await reserve(db, key, "one", ip);
+    assert.ok("id" in slot);
+    assert.deepEqual(await reserve(db, key, "other", ip), { pending:true });
+    await recordCost(db, slot.id, 0.001, "pending");
+    const recap = {lines:[{tag:"S1E1",text:"Test."}],credits:[]};
+    await finish(db, slot.id, 0.023, {recap});
+    assert.deepEqual(await cached(key, db), recap);
+    assert.equal(await reportProblem(key, "mistake", "test", db), true);
+    assert.equal(await reportProblem("not-saved", "mistake", "test", db), false);
+    const unused = await reserve(db, "unused", "two", ip);
+    assert.ok("id" in unused);
+    await finish(db, unused.id, 0);
+    const paid = await reserve(db, "paid", "two", ip);
+    assert.ok("id" in paid);
+    await finish(db, paid.id, 0.003);
+    const usage = await todayUsage(db);
+    assert.equal(usage.completed, 1);
+    assert.equal(usage.usd, 0.026);
+    await db.query(`insert into lasttime.reservations(id,visitor,ip)
+      select 'ip'||n,'v'||n,$1 from generate_series(1,8) n`,[digest(ip)]);
+    assert.deepEqual(await reserve(db, "ip", "fresh", "::ffff:"+ip), {limit:"hourly",retry:3600});
+    await db.query(`insert into lasttime.reservations(id,visitor,ip)
+      select 'visitor'||n,$1,'ip'||n from generate_series(1,10) n`,[digest("browser")]);
+    assert.deepEqual(await reserve(db, "cookie", "browser", "192.0.2.11"), {limit:"hourly",retry:3600});
+    await db.query(`update lasttime.reservations set created=now()-interval '1 hour' where ip=$1`,[digest(ip)]);
+    assert.ok("id" in await reserve(db, "later", "fresh", ip));
+    await db.query("update lasttime.reservations set created=now()-interval '2 days'");
+    await db.query(`insert into lasttime.reservations(id,visitor,ip)
+      select 'site'||n,'v'||n,'ip'||n from generate_series(1,$1::int) n`,[dailyLimit-1]);
+    assert.ok("id" in await reserve(db, "last", "visitor", ip));
+    assert.deepEqual(await reserve(db, "blocked", "visitor", ip), {limit:"daily"});
+    assert.deepEqual(await reserve(db, key, "visitor", ip), {hit:recap});
+    await db.query("update lasttime.reservations set created=now()-interval '1 day'");
+    assert.ok("id" in await reserve(db, "tomorrow", "visitor", ip));
+  } finally {
+    await client.query("rollback");
+    client.release();
+    await pool.end();
+  }
+});

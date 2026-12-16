@@ -1,5 +1,4 @@
 import { cookies } from "next/headers";
-import { join } from "node:path";
 import { authorized, sessionName } from "@/lib/admin";
 import { todayUsage, dailyLimit } from "@/lib/usage";
 import { Back } from "../ui";
@@ -17,7 +16,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
     </form>
   </section>;
 
-  const usage = todayUsage(join(process.cwd(), "data"));
+  const usage = await todayUsage();
   return <section className="inner admin">
     <Back/>
     <p className="kicker">{usage.date} · Toronto</p>

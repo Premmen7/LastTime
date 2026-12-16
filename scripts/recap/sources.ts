@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Audit } from "../audit/collect";
 
-export const files = ["severance-tv", "the-bear", "breakingbad", "arcane", "shogun"];
+import { shows } from "../../src/lib/shows";
+export const files = shows.map(s => s.file);
 export const lengths = { short: 4, standard: 10, detailed: 20 };
 export type Length = keyof typeof lengths;
 export type Stop = { show: string; season: number; episode: number; length: Length };
@@ -11,9 +12,9 @@ export const tag = (e: { season: number; episode: number | null }) => "S" + e.se
 const normalize = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 export function showFile(name: string) {
   const id = normalize(name).replace(/2024$/, "");
-  const file = files.find(f => normalize(f) === id || normalize(f.replace(/-tv$/, "")) === id);
-  if (!file) throw new Error("Unknown show. Use Severance, The Bear, Breaking Bad, Arcane or Shogun.");
-  return file;
+  const show = shows.find(s => [s.name, s.file, s.slug].some(value => normalize(value) === id));
+  if (!show) throw new Error("Unknown show. Use a title or slug from the LastTime catalog.");
+  return show.file;
 }
 
 const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });

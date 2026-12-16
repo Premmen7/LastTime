@@ -45,11 +45,11 @@ export default function Library({ items }: { items: (Show & { seasons: number })
       </div>
       {matches.length ? <div className={list ? "shows rows" : "shows"}>{matches.map((show,i) =>
         <Link key={show.slug} id={i===0?"first-show":undefined} href={"/show/"+show.slug} className="card">
-          <Poster show={show}/>
+          <Poster show={show} lazy={i >= 5}/>
           <div className="caption"><h3>{show.name}</h3><p>{show.year}<i/> {show.seasons} {show.seasons===1 ? "season" : "seasons"}</p></div>
           <Icon name="arrow"/>
         </Link>
-      )}</div> : <div className="empty"><p>No shows match “{query}”.</p><button onClick={()=>setQuery("")}>Show all five</button></div>}
+      )}</div> : <div className="empty"><p>No shows match “{query}”.</p><button onClick={()=>setQuery("")}>Show all {items.length}</button></div>}
     </section>
   </>;
 }

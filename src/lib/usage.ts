@@ -1,95 +1,81 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { Choice } from "./catalog";
-import { readFileOr, updateFile, writeFile } from "./local-store";
+import type { PoolClient } from "pg";
+import type { Recap } from "./catalog";
+import { database } from "./database";
 
 export const dailyLimit = 200;
 const hourlyLimit = 10;
-const hour = 3600000;
-const calendar = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/Toronto", year: "numeric", month: "2-digit", day: "2-digit",
-});
-const day = (at: number) => calendar.format(at);
-const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-const costFile = (dir: string) => join(dir, "costs.json");
-const limitFile = (dir: string) => join(dir, "recap-limits.json");
-
-type Cost = Choice & {
-  id: string; created: string; usd: number; status: "pending" | "complete" | "failed";
-};
-
-// Import the original site's cache once. Reading a saved recap never logs a charge.
-function costs(dir: string): Cost[] {
-  if (existsSync(costFile(dir))) return readFileOr<Cost[]>(costFile(dir), []);
-  const cache = join(dir, "recaps");
-  const entries: Cost[] = [];
-  if (existsSync(cache)) {
-    for (const name of readdirSync(cache).filter(f => f.endsWith(".json"))) {
-      const { slug, season, episode, length, created, usd } = JSON.parse(readFileSync(join(cache, name), "utf8"));
-      if (Number.isFinite(usd) && Number.isFinite(Date.parse(created))) {
-        entries.push({ id: name, slug, season, episode, length, created, usd, status: "complete" });
-      }
-    }
-  }
-  writeFile(costFile(dir), entries);
-  return entries;
-}
-
-export function todayUsage(dir: string, now = Date.now()) {
-  const date = day(now);
-  const rows = costs(dir).filter(c => day(Date.parse(c.created)) === date);
-  const usd = rows.reduce((sum, c) => sum + c.usd, 0);
-  return { date, usd, completed: rows.filter(c => c.status === "complete").length };
-}
-
-type Slot = { id: string; at: number; visitor: string; ip: string };
-type Legacy = Record<string, number[]>;
+export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 export type Limit = { limit: "daily" } | { limit: "hourly"; retry: number };
+type Reader = Pick<PoolClient, "query">;
+const midnight = "(date_trunc('day', now() at time zone 'America/Toronto') at time zone 'America/Toronto')";
 
-function slots(dir: string, now: number) {
-  const stored = readFileOr<Slot[] | Legacy>(limitFile(dir), {});
-  if (Array.isArray(stored)) return stored;
-  // The original site listened only on IPv4 loopback, with per-cookie timestamps.
-  const previous: Slot[] = Object.entries(stored).flatMap(([visitor, times]) =>
-    times.map(at => ({ id: randomUUID(), at, visitor: digest(visitor), ip: digest("127.0.0.1") })));
-  // The old hourly store may already have discarded some of today's generations.
-  const today = day(now);
-  const prior = costs(dir).filter(c => day(Date.parse(c.created)) === today);
-  const missing = prior.length - previous.filter(s => day(s.at) === today).length;
-  for (let i = 0; i < missing; i++) {
-    previous.push({ id: prior[i].id, at: Date.parse(prior[i].created), visitor: "", ip: "" });
+export async function todayUsage(db: Reader = database()) {
+  const result = await db.query<{ date: string; usd: number; completed: number }>(`
+    select to_char(now() at time zone 'America/Toronto','YYYY-MM-DD') as date,
+      coalesce(sum(usd),0)::float8 as usd,
+      count(*) filter (where status='complete')::int as completed
+    from lasttime.costs where created >= ${midnight}`);
+  return result.rows[0];
+}
+
+export async function cached(key: string, db: Reader = database()): Promise<Recap | undefined> {
+  const result = await db.query<{ recap: Recap }>(
+    "select document->'recap' as recap from lasttime.recaps where cache_key=$1", [key]);
+  return result.rows[0]?.recap;
+}
+
+type Reservation = { id: string } | { hit: Recap } | { pending: true } | Limit;
+
+// Caller holds a short transaction. Serialize admission across all replicas,
+// then release the database connection before any model request.
+export async function reserve(db: PoolClient, key: string, visitor: string, ip: string): Promise<Reservation> {
+  await db.query("select pg_advisory_xact_lock(767791022)");
+  const hit = await cached(key, db);
+  if (hit) return { hit };
+  await db.query(`delete from lasttime.reservations
+    where created < ${midnight} and created <= now() - interval '1 hour'`);
+  const visitorHash = digest(visitor);
+  const ipHash = digest(ip.replace(/^::ffff:/i, ""));
+  const { rows: [counts] } = await db.query<{
+    busy: boolean; daily: number; visitor_retry: number | null; ip_retry: number | null;
+  }>(`
+    select bool_or(cache_key=$1 and lease_until>now()) as busy,
+      count(*) filter (where created >= ${midnight})::int as daily,
+      (array_agg(ceil(extract(epoch from created + interval '1 hour' - now()))::int order by created desc)
+        filter (where visitor=$2 and created>now()-interval '1 hour'))[$4::int] as visitor_retry,
+      (array_agg(ceil(extract(epoch from created + interval '1 hour' - now()))::int order by created desc)
+        filter (where ip=$3 and created>now()-interval '1 hour'))[$4::int] as ip_retry
+    from lasttime.reservations`, [key, visitorHash, ipHash, hourlyLimit]);
+  if (counts.busy) return { pending: true };
+  if (counts.daily >= dailyLimit) return { limit: "daily" };
+  const retry = Math.max(counts.visitor_retry ?? 0, counts.ip_retry ?? 0);
+  if (retry) return { limit: "hourly", retry };
+  const id = randomUUID();
+  await db.query(`insert into lasttime.reservations(id, visitor, ip, cache_key, lease_until)
+    values ($1,$2,$3,$4,now()+interval '6 minutes')`, [id, visitorHash, ipHash, key]);
+  return { id };
+}
+
+export async function recordCost(db: Reader, id: string, usd: number, status: "pending" | "complete" | "failed") {
+  await db.query(`insert into lasttime.costs(id, cache_key, created, usd, status)
+    select id, cache_key, created, $2, $3 from lasttime.reservations where id=$1
+    on conflict (id) do update set usd=excluded.usd, status=excluded.status`, [id, usd, status]);
+}
+
+export async function finish(db: PoolClient, id: string, usd: number, document?: { recap: Recap }) {
+  if (!document && !usd) {
+    await db.query("delete from lasttime.reservations where id=$1", [id]);
+    return;
   }
-  return previous;
+  if (document) await db.query(`insert into lasttime.recaps(cache_key,document)
+    select cache_key,$2::jsonb from lasttime.reservations where id=$1 on conflict do nothing`, [id, document]);
+  await recordCost(db, id, usd, document ? "complete" : "failed");
+  await db.query("update lasttime.reservations set lease_until=null where id=$1", [id]);
 }
 
-// All checks and the reservation run synchronously in the single local Node process.
-export function reserve(dir: string, visitor: string, address: string, now = Date.now()): Slot | Limit {
-  const today = day(now);
-  const active = slots(dir, now).filter(s => s.at > now - hour || day(s.at) === today);
-  if (active.filter(s => day(s.at) === today).length >= dailyLimit) return { limit: "daily" };
-  const slot = { id: randomUUID(), at: now, visitor: digest(visitor), ip: digest(address.replace(/^::ffff:/i, "")) };
-  let wait = 0;
-  for (const key of ["visitor", "ip"] as const) {
-    const times = active.filter(s => s.at > now - hour && s[key] === slot[key]).map(s => s.at).sort((a,b) => a-b);
-    if (times.length >= hourlyLimit) wait = Math.max(wait, times[times.length - hourlyLimit] + hour - now);
-  }
-  if (wait) return { limit: "hourly", retry: Math.ceil(wait / 1000) };
-  writeFile(limitFile(dir), [...active, slot]);
-  return slot;
-}
-
-export function release(dir: string, id: string) {
-  updateFile<Slot[]>(limitFile(dir), [], rows => rows.filter(s => s.id !== id));
-}
-
-// Keep one cumulative entry per generation. Include billed calls even if verification fails.
-export function recordCost(dir: string, slot: Slot, q: Choice, usd: number, status: Cost["status"]) {
-  const row = { ...q, id: slot.id, created: new Date(slot.at).toISOString(), usd, status };
-  updateFile<Cost[]>(costFile(dir), [], rows => {
-    const index = rows.findIndex(c => c.id === row.id);
-    if (index < 0) rows.push(row);
-    else rows[index] = row;
-    return rows;
-  });
+export async function reportProblem(key: string, reason: string, note: string, db: Reader = database()) {
+  const result = await db.query(`insert into lasttime.reports(id,cache_key,reason,note)
+    select $1,cache_key,$3,$4 from lasttime.recaps where cache_key=$2`, [randomUUID(), key, reason, note]);
+  return result.rowCount === 1;
 }
