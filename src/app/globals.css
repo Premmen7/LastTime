@@ -102,6 +102,18 @@ small svg{color:var(--accent)}
 .left-off{padding:22px 24px 24px;border:1px solid #c5fb7240;border-radius:14px;background:#c5fb720a}
 .left-off h3{display:flex;align-items:center;gap:9px;font-size:18px;color:var(--accent);margin-bottom:14px}
 .left-off p{margin:0;color:var(--ink)}
+.cast{margin-top:32px}
+.cast h2{font-size:20px;margin-bottom:12px}
+.recap-point{margin-bottom:24px}
+.recap-point p{margin:0}
+.reminders{display:grid;gap:6px;margin:10px 0 0;font-size:15px;line-height:1.55}
+article .reminders{margin-left:80px;padding-left:14px;border-left:2px solid var(--line)}
+.reminders dt,.reminders dd{display:inline;margin:0}
+.reminders dt{font-weight:600}
+.reminders dd{color:var(--muted)}
+.reminders small{white-space:nowrap;margin-left:5px;font-size:12px}
+.cast .reminders>div{padding:8px 0;border-top:1px solid var(--line)}
+@media(max-width:640px){article .reminders{margin-left:0;font-size:14px}}
 article p{font-size:18px;line-height:1.75;display:grid;grid-template-columns:64px 1fr;align-items:start;gap:16px;color:#e4e5eb;letter-spacing:-.009em;margin-bottom:24px}
 article p span{font:600 13px/1.5 ui-monospace,Consolas,monospace;text-align:center;letter-spacing:.015em;color:var(--accent);background:#c5fb7212;border:1px solid #c5fb721d;border-radius:7px;padding:4px 3px;margin-top:2px}
 .sources{border-top:1px solid var(--line);margin-top:36px;padding-top:23px;color:var(--muted);font-size:14px;line-height:1.65}

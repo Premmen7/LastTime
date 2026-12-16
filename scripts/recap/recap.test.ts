@@ -7,7 +7,8 @@ import type { Probe } from "./probes";
 import { fileURLToPath } from "node:url";
 import { check, coveragePlan, defaultChecker, cost, generate, render, review, seasonOf, model, sonnet, type Ask, type Verdict } from "./engine";
 import { loadShow, names, prepare, tag, type Input } from "./sources";
-import { evaluate, fresh } from "./pipeline";
+import { evaluate, evaluatePlot, fresh } from "./pipeline";
+import { annotate, identify, introduce, inventory } from "./characters";
 import { suite } from "./suite";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -37,6 +38,11 @@ test("recency targets reserve every season, including stops near a season bounda
       assert.deepEqual(new Set([...plan.earlier.map(g => g.season), ...plan.recent.map(g => seasonOf(g.episode))]),
         new Set(input.sources.map(s => seasonOf(s.episode))));
       assert.equal(plan.recent.at(-1)?.episode, tag(ep));
+      for (let season = 1; season < ep.season; season++) {
+        const count = (plan.earlier.find(g => g.season === season)?.points ?? 0) +
+          plan.recent.filter(g => seasonOf(g.episode) === season).reduce((n, g) => n + g.points, 0);
+        assert.ok(count >= (length === "short" ? 1 : 2));
+      }
     }
   }
 });
@@ -55,8 +61,9 @@ test("a filtered season requires a checked replacement in order, or delivery is 
       ] };
       return { verdicts: [verdict(0, []), verdict(1, ["S2E1.1"])] };
     };
-    const result = await evaluate(input, fresh(input), sonnet, ask, async () => {});
-    assert.deepEqual(result.recap, valid ? ["[S1E9] Mark returns.", "[S2E1] Mark wakes."] : undefined);
+    const {complete, rows} = await evaluatePlot(input, fresh(input), sonnet, ask, async () => {});
+    assert.equal(complete, valid);
+    if (complete) assert.deepEqual(render(input, rows), ["[S1E9] Mark returns.", "[S2E1] Mark wakes."]);
   }
 });
 
@@ -167,14 +174,94 @@ test("a single shared repair sees only the final episode and each checker rechec
       return { verdicts: [verdict(0, ["S1E1.1"]), verdict(1, [])] };
     };
     for (const checker of [model, sonnet, model] as const) {
-      const result = await evaluate(input, run, checker, ask, async () => {});
-      assert.deepEqual(result.recap, repairValid ? ["[S1E1] Mark is promoted.", "[S1E5] Helly returns to work."] : undefined);
+      const {complete, rows} = await evaluatePlot(input, run, checker, ask, async () => {});
+      assert.equal(complete, repairValid);
+      if (complete) assert.deepEqual(render(input, rows), ["[S1E1] Mark is promoted.", "[S1E5] Helly returns to work."]);
     }
     assert.deepEqual(stages, ["draft", model, "repair", "repair-" + model, sonnet, "repair-" + sonnet]);
   }
 });
 
 const probePath = (i: number) => join(root, "data", "recap-test", "probe-" + i + ".json");
+test("character reminders use the first safe source mention and appear only once", async () => {
+  const input = prepare(await loadShow(root, "Breaking Bad"),
+    { show: "Breaking Bad", season: 4, episode: 10, length: "standard" });
+  const gus = identify(input, { name: "Gus", aliases: ["Gus Fring"], episode: "S2E11",
+    description: "a meth distributor who owns Los Pollos Hermanos" })!;
+  const walt = identify(input, { name: "Walt", aliases: ["Walter White"], episode: "S1E1",
+    description: "a high school chemistry teacher" })!;
+  assert.equal(gus.first, "S2E11");
+  assert.equal(walt.first, "S1E1");
+  assert.equal(identify(input, {...gus, episode:"S4E11"}), undefined);
+  assert.equal(identify(input, {...gus, description:"a future adversary in the next episode"}), undefined);
+  const list = inventory(input, [{episode:"S1E1",text:"Walt poisons Emilio and Krazy-8."}]);
+  assert.deepEqual(list.inRecap, ["Walt","Emilio","Krazy-8"]);
+  for (const name of ["Skyler","Gus","Max","Mike","Ted"]) assert.ok(list.recent.includes(name));
+  const {lines, others} = annotate([{episode:"S4E7",text:"Walt Jr. visits Gus Fring."},
+    {episode:"S4E8",text:"Walt shows Gus the device."}], [gus,walt]);
+  assert.equal(lines[0].annotated, "Walt Jr. visits Gus Fring (a meth distributor who owns Los Pollos Hermanos · first seen S2E11).");
+  assert.equal(lines[1].annotated, "Walt (a high school chemistry teacher · first seen S1E1) shows Gus the device.");
+  assert.deepEqual(lines.map(l=>l.introductions.map(c=>c.name)), [["Gus Fring"],["Walt"]]);
+  const jr = identify(input, {name:"Walt Jr.", aliases:["Walter Jr."], description:"Walt's son", episode:"S1E1"});
+  assert.equal(jr?.name, "Walter Jr.");
+  assert.equal(jr?.first, "S1E1");
+  assert.deepEqual(others, []);
+});
+
+test("the cast pass covers parallel storylines and rejects unsupported descriptions after retry", async () => {
+  const input = prepare(await loadShow(root, "Breaking Bad"),
+    { show:"Breaking Bad", season:4, episode:10, length:"short" });
+  const plot = [{ episode:"S4E10", text:"Gus poisons the cartel." }];
+  const ted = {name:"Ted", aliases:[], description:"Skyler's former boss", episode:"S2E7"};
+  const gus = {name:"Gus", aliases:[], description:"a meth distributor", episode:"S2E11"};
+  const {recent} = inventory(input,plot);
+  let attempts = 0;
+  const bad = {name:"Hank", aliases:[], description:"the owner of a hotel", episode:"S1E1"};
+  const guide = await introduce(input, plot, async (stage, _system, body) => {
+    if (stage === "cast") {
+      attempts++;
+      const payload = body as {focus:string[]; passages:unknown[]};
+      assert.deepEqual(payload.focus, ["S4E7","S4E8","S4E9","S4E10"]);
+      if (attempts === 1) assert.deepEqual(payload.passages, input.sources.flatMap(s=>s.passages));
+      else assert.ok(payload.passages.length < input.sources.flatMap(s=>s.passages).length);
+      if (attempts === 2) assert.deepEqual((body as {candidates:{missing:string[]}}).candidates.missing.sort(),["Hank","Ted"]);
+      return { nonPeople:recent.filter(n=>!["Hank","Gus","Ted"].includes(n)),
+        characters: attempts === 1 ? [gus,bad] : attempts === 2 ? [ted,bad] : [bad] };
+    }
+    assert.equal(stage,"check");
+    return {verdicts:attempts === 3 ? [verdict(0,[])] : [verdict(0,[attempts===1 ? "S2E11.1" : "S2E7.1"]),verdict(1,[])]};
+  });
+  assert.equal(attempts,3);
+  assert.deepEqual(guide.missing,["Hank"]);
+  assert.deepEqual(annotate(plot,guide.characters).others,
+    [{name:"Ted",description:"Skyler's former boss",first:"S2E7"}]);
+});
+
+test("a second distinct earlier-season line must survive the same checker", async () => {
+  const input = prepare(await loadShow(root, "Severance"),
+    {show:"Severance", season:2, episode:1, length:"standard"});
+  for (const valid of [true,false]) {
+    const ask = (stageName:string): Ask => async (stage, _system, body) => {
+      if (stage === "cast") return {nonPeople: inventory(input,[]).recent.filter(n=>n!=="Mark"),
+        characters:[{name:"Mark",aliases:[],episode:"S1E1",description:"a Lumon employee"}]};
+      if (stageName === "characters") return {verdicts:[verdict(0,["S1E1.1"])]};
+      if (stageName.startsWith("repair")) {
+        if (stage === "generate") {
+          assert.equal((body as {count:number}).count,1);
+          return {points:[{episode:"S1E9",text:"Mark returns."}]};
+        }
+        return {verdicts:[verdict(0,valid ? ["S1E9.1"] : [])]};
+      }
+      if (stage === "generate") return {points:[
+        {episode:"S1E1",text:"Mark works."},{episode:"S1E2",text:"Unverified."},{episode:"S2E1",text:"Mark wakes."}]};
+      return {verdicts:[verdict(0,["S1E1.1"]),verdict(1,[]),verdict(2,["S2E1.1"])]};
+    };
+    const result = await evaluate(input, fresh(input), sonnet, ask, async()=>{});
+    assert.deepEqual(result.recap,valid ? ["[S1E1] Mark (a Lumon employee · first seen S1E1) works.",
+      "[S1E9] Mark returns.","[S2E1] Mark wakes."] : undefined);
+  }
+});
+
 test("the default live checker rejects all seven planted errors and accepts their true controls", {
   skip: !existsSync(probePath(0)) && "Run scripts/recap/probes.ts first to populate the ignored live records.",
 }, () => {

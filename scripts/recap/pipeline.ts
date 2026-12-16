@@ -1,17 +1,19 @@
 import { createHash } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { check, client, covered, generate, model, ordered, render, review, seasonOf, sonnet,
+import { check, client, covered, generate, model, ordered, repairSeason, review, seasonMinimum, seasonOf, sonnet,
   type Ask, type Call, type Model, type Point, type Review, type Verdict } from "./engine";
 import { showFile, tag, type Input, type Stop } from "./sources";
+import { annotate, introduce } from "./characters";
 
 export const models = [model, sonnet] as const;
-export const version = "recency-v1";
+export const version = "characters-v1";
 export const slug = (stop: Stop) => [showFile(stop.show), tag(stop), stop.length].join("-");
-type Stage = "draft" | "repair" | Model | `repair-${Model}`;
+type Stage = "draft" | "repair" | "characters" | Model | `repair-${Model}`;
 export type Log = Call & { purpose: Stage };
 export type Outcome = {
   verdicts: Verdict[]; initial: Review; repairVerdicts?: Verdict[]; repairReview?: Review; recap?: string[];
   seasonRepairs?: Record<number, Review>;
+  guide?: Awaited<ReturnType<typeof introduce>>;
 };
 export type RecordV2 = Omit<Input, "laterNames"> & {
   fingerprint: string; calls: Log[]; draft?: Point[]; repair?: Point[];
@@ -39,7 +41,7 @@ export function verifiedRows(input: Input, result: Outcome) {
 
 // Both checkers receive one shared draft and, if needed, the same one-shot stop repair.
 // The stop-only prompt cannot reuse claims or episode tags from earlier episodes.
-export async function evaluate(input: Input, run: RecordV2, checker: Model,
+export async function evaluatePlot(input: Input, run: RecordV2, checker: Model,
   ask: (stage: Stage) => Ask, persist: () => Promise<void>) {
   if (!run.draft) {
     run.draft = await generate(input, ask("draft"));
@@ -63,25 +65,49 @@ export async function evaluate(input: Input, run: RecordV2, checker: Model,
     result.repairReview = review(last, run.repair, result.repairVerdicts);
     await persist();
   }
-  // An earlier season can lose its only point during verification. Repair it
-  // once from its last available episode, applying exactly the same checks.
   const seasons = new Set(input.sources.map(s => seasonOf(s.episode)));
   for (const season of seasons) {
-    if (season === input.stop.season || result.seasonRepairs?.[season] ||
-        result.initial.some(p => p.kept && seasonOf(p.episode) === season)) continue;
-    const source = input.sources.filter(s => seasonOf(s.episode) === season && s.passages.length).at(-1);
+    if (season === input.stop.season || result.seasonRepairs?.[season]) continue;
+    const kept = result.initial.filter(p => p.kept && seasonOf(p.episode) === season)
+      .map(({ episode, text }) => ({ episode, text }));
+    const needed = seasonMinimum(input, season) - kept.length;
+    if (needed <= 0) continue;
+    const sources = input.sources.filter(s => seasonOf(s.episode) === season && s.passages.length);
+    const source = sources.at(-1);
     if (!source) continue;
     const episode = Number(source.episode.split("E")[1]);
-    const one = { ...input, stop: { ...input.stop, season, episode }, sources: [source] };
-    const points = (await generate(one, ask("repair"), true)).filter(p => p.episode === source.episode).slice(0, 1);
+    const short = input.stop.length === "short";
+    const one = { ...input, stop: { ...input.stop, season, episode }, sources: short ? [source] : sources };
+    const proposed = short ? await generate(one, ask("repair"), true) :
+      await repairSeason(one, ask("repair"), needed, kept);
+    const points = proposed.filter((p, i) => one.sources.some(s => s.episode === p.episode) &&
+      ![...kept, ...proposed.slice(0, i)].some(prev => prev.text === p.text)).slice(0, needed);
     const verdicts = points.length ? await check(one, points, ask(`repair-${checker}`)) : [];
     result.seasonRepairs ??= {};
     result.seasonRepairs[season] = review(one, points, verdicts);
     await persist();
   }
   const rows = verifiedRows(input, result);
-  if (covered(input, rows) && new Set(rows.map(p => seasonOf(p.episode))).size === seasons.size)
-    result.recap = render(input, rows);
+  const complete = covered(input, rows) && [...seasons].every(season =>
+    rows.filter(r => seasonOf(r.episode) === season).length >= seasonMinimum(input, season));
+  await persist();
+  return { result, complete, rows };
+}
+
+export async function evaluate(input: Input, run: RecordV2, checker: Model,
+  ask: (stage: Stage) => Ask, persist: () => Promise<void>) {
+  const { result, complete, rows } = await evaluatePlot(input, run, checker, ask, persist);
+  if (!complete) return result;
+  const points = rows.map(({ episode, text }) => ({episode, text}));
+  if (!result.guide || result.guide.missing.length)
+    result.guide = await introduce(input, points, ask("characters"), result.guide);
+  if (result.guide.missing.length) {
+    await persist();
+    return result;
+  }
+  const { lines, others } = annotate(points, result.guide.characters);
+  result.recap = lines.map(p => "[" + p.tag + "] " + p.annotated);
+  for (const c of others) result.recap.push(c.name + " (" + c.description + " · first seen " + c.first + ")");
   await persist();
   return result;
 }

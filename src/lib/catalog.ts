@@ -10,10 +10,12 @@ export type Size = keyof typeof sizes;
 export type Selection = { slug: string; season: number; episode: number };
 export type Choice = Selection & { length: Size };
 export const episodeId = (s: Selection) => "S" + s.season + "E" + s.episode;
-export const cacheKey = (q: Choice) => [q.slug, episodeId(q), q.length].join("-");
+export const cacheKey = (q: Choice) => ["characters-v1", q.slug, episodeId(q), q.length].join("-");
 export const showPath = (s: Selection) => "/show/" + s.slug + "?season=" + s.season + "&episode=" + s.episode;
 export const recapPath = (s: Selection) => "/show/" + s.slug + "/" + episodeId(s).toLowerCase();
+export type Reminder = { name: string; description: string; first: string };
 export type Recap = {
-  lines: { tag: string; text: string }[];
+  others?: Reminder[];
+  lines: { tag: string; text: string; introductions?: Reminder[] }[];
   credits: { provider: "wikipedia" | "fandom"; url: string; episode: string }[];
 };

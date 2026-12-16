@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { loadEnvFile } from "node:process";
 import { closeDatabase, transaction } from "../../src/lib/database";
 import { digest } from "../../src/lib/usage";
-import { cacheKey, shows, type Choice } from "../../src/lib/catalog";
+import { episodeId, shows, type Choice } from "../../src/lib/catalog";
 import { loadShow } from "../recap/sources";
 
 const root = process.cwd();
@@ -30,11 +30,16 @@ async function main() {
     const episodes = numbered.map(({ season, episode, title }) => ({ season, episode, title }));
     return { slug: show.slug, audit, episodes, coverage, seasons: new Set(episodes.map(e => e.season)).size };
   }));
-  const directory = join(data, "recaps");
-  const recaps = (existsSync(directory) ? readdirSync(directory) : []).filter(name => name.endsWith(".json"))
-    .map(name => JSON.parse(readFileSync(join(directory, name), "utf8")));
+  // Legacy logs retain their original keys. Never restore obsolete recap text
+  // into the current cache when refreshing the catalog.
+  const legacyKey = (q: Choice) => [q.slug, episodeId(q), q.length].join("-");
   const costs = existing<Cost>("costs.json");
   const reports = existing<Report>("reports.json");
+  const directory = join(data, "recaps");
+  const reported = new Set(reports.map(legacyKey));
+  const archived = (existsSync(directory) ? readdirSync(directory) : [])
+    .filter(name => name.endsWith(".json") && reported.has(name.slice(0,-5)))
+    .map(name => JSON.parse(readFileSync(join(directory, name), "utf8")));
   const reservations = existing<Slot>("recap-limits.json");
   await transaction(async db => {
     await db.query("select pg_advisory_xact_lock(767791022)");
@@ -45,21 +50,21 @@ async function main() {
         episodes=excluded.episodes, audit=excluded.audit, coverage=excluded.coverage`,
       [show.slug, show.seasons, JSON.stringify(show.episodes), show.audit, show.coverage]);
     }
-    for (const doc of recaps)
+    for (const doc of archived)
       await db.query("insert into lasttime.recaps(cache_key,created,document) values ($1,$2,$3) on conflict do nothing",
-        [cacheKey(doc), doc.created, doc]);
+        [legacyKey(doc), doc.created, doc]);
     for (const r of reports)
       await db.query("insert into lasttime.reports(id,cache_key,created,reason,note) values ($1,$2,$3,$4,$5) on conflict do nothing",
-        [digest(JSON.stringify(r)), cacheKey(r), r.created, r.reason, r.note]);
+        [digest(JSON.stringify(r)), legacyKey(r), r.created, r.reason, r.note]);
     for (const c of costs)
       await db.query("insert into lasttime.costs(id,cache_key,created,usd,status) values ($1,$2,$3,$4,$5) on conflict do nothing",
-        [c.id, cacheKey(c), c.created, c.usd, c.status]);
+        [c.id, legacyKey(c), c.created, c.usd, c.status]);
     for (const slot of reservations)
       await db.query("insert into lasttime.reservations(id,created,visitor,ip) values ($1,$2,$3,$4) on conflict do nothing",
         [slot.id, new Date(slot.at), slot.visitor, slot.ip]);
   });
   console.log("Imported or already present", { shows: catalog.length, episodes: catalog.reduce((n,s)=>n+s.episodes.length,0),
-    recaps: recaps.length, reports: reports.length, costs: costs.length, reservations: reservations.length });
+    archived: archived.length, reports: reports.length, costs: costs.length, reservations: reservations.length });
 }
 
 main().catch(error => {

@@ -33,6 +33,13 @@ function Report({choice}: {choice: Choice}) {
   </>;
 }
 
+function Reminders({people}: {people: Recap["others"]}) {
+  if (!people?.length) return null;
+  return <dl className="reminders">{people.map(c => <div key={c.name}>
+    <dt>{c.name}</dt>{" "}<dd>{c.description} <small>First seen {c.first}</small></dd>
+  </div>)}</dl>;
+}
+
 function SeasonGroups({ lines, stop }: { lines: Recap["lines"]; stop: string }) {
   const groups = new Map<number, Recap["lines"]>();
   for (const line of lines) {
@@ -47,12 +54,12 @@ function SeasonGroups({ lines, stop }: { lines: Recap["lines"]; stop: string }) 
     {Array.from(groups, ([season, points]) =>
       <section key={season} className="recap-season" aria-labelledby={"season-" + season}>
         <h2 id={"season-" + season}>Season {season}</h2>
-        {points.map((line, i) => line === highlight ?
-          <div key={i} className="left-off">
-            <h3><Icon name="bookmark" size={19}/>Where you left off</h3>
+        {points.map((line, i) =>
+          <div key={i} className={line === highlight ? "left-off" : "recap-point"}>
+            {line === highlight && <h3><Icon name="bookmark" size={19}/>Where you left off</h3>}
             <p><span>{line.tag}</span>{line.text}</p>
-          </div> :
-          <p key={i}><span>{line.tag}</span>{line.text}</p>)}
+            <Reminders people={line.introductions}/>
+          </div>)}
       </section>)}
   </article>;
 }
@@ -95,7 +102,12 @@ export default function Reader({choice}: {choice: Choice}) {
     : !recap ? <div className="loading" role="status"><div className="glow"/>Preparing your recap…<p>New recaps take a moment to write and verify.</p></div>
     : <>
       <SeasonGroups lines={recap.lines} stop={episodeId(choice)}/>
+      {!!recap.others?.length && <section className="cast">
+        <h2>Also in the story</h2>
+        <Reminders people={recap.others}/>
+      </section>}
       <footer className="sources">
+        <p>“First seen” uses the earliest mention in the episode summaries available through your stop.</p>
         <p>Episode data from <a href={maze(findShow(choice.slug)!)}>TVmaze</a>. Adapted from {Array.from(new Set(recap.credits.map(c=>c.provider))).map((provider, i)=>
           <span key={provider}>{i>0?" and ":""}<a href={recap.credits.find(c=>c.provider===provider)!.url}>
             {provider==="wikipedia"?"Wikipedia":"Fandom"} contributors</a></span>)}. <Link href="/credits">CC BY-SA · Credits</Link></p>
