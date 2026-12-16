@@ -96,6 +96,12 @@ small svg{color:var(--accent)}
 .lengths a{flex:1;text-align:center;padding:11px 0;border-radius:9px;font-size:15px;font-weight:550;color:#aaadba}
 .lengths a[aria-current]{background:var(--accent);color:#11160d;font-weight:650}
 .lengths a:hover:not([aria-current]){background:#252831;color:white}
+.recap-season+.recap-season{margin-top:38px}
+.recap-season h2{display:flex;align-items:center;gap:18px;margin-bottom:22px;font-size:22px}
+.recap-season h2:after{content:"";height:1px;flex:1;background:var(--line)}
+.left-off{padding:22px 24px 24px;border:1px solid #c5fb7240;border-radius:14px;background:#c5fb720a}
+.left-off h3{display:flex;align-items:center;gap:9px;font-size:18px;color:var(--accent);margin-bottom:14px}
+.left-off p{margin:0;color:var(--ink)}
 article p{font-size:18px;line-height:1.75;display:grid;grid-template-columns:64px 1fr;align-items:start;gap:16px;color:#e4e5eb;letter-spacing:-.009em;margin-bottom:24px}
 article p span{font:600 13px/1.5 ui-monospace,Consolas,monospace;text-align:center;letter-spacing:.015em;color:var(--accent);background:#c5fb7212;border:1px solid #c5fb721d;border-radius:7px;padding:4px 3px;margin-top:2px}
 .sources{border-top:1px solid var(--line);margin-top:36px;padding-top:23px;color:var(--muted);font-size:14px;line-height:1.65}
@@ -149,6 +155,8 @@ dialog::backdrop{background:#040508bb;backdrop-filter:blur(6px)}
   .recap-head div>p:last-child{font-size:14px}.lengths{margin:26px 0}.lengths a{font-size:14px}
   article p{font-size:16px;line-height:1.7;grid-template-columns:50px 1fr;gap:12px}
   article p span{font-size:11px}.modal{padding:24px}
+  .recap-season h2{font-size:20px;margin-bottom:18px}
+  .left-off{padding:17px 15px}.left-off h3{font-size:17px}
 }
 @media(max-width:380px){
   nav{gap:13px;font-size:12px}.brand{font-size:20px}.art{width:39%}

@@ -1,15 +1,17 @@
 import { createHash } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { check, client, covered, generate, model, render, review, sonnet,
+import { check, client, covered, generate, model, ordered, render, review, seasonOf, sonnet,
   type Ask, type Call, type Model, type Point, type Review, type Verdict } from "./engine";
 import { showFile, tag, type Input, type Stop } from "./sources";
 
 export const models = [model, sonnet] as const;
+export const version = "recency-v1";
 export const slug = (stop: Stop) => [showFile(stop.show), tag(stop), stop.length].join("-");
 type Stage = "draft" | "repair" | Model | `repair-${Model}`;
 export type Log = Call & { purpose: Stage };
 export type Outcome = {
   verdicts: Verdict[]; initial: Review; repairVerdicts?: Verdict[]; repairReview?: Review; recap?: string[];
+  seasonRepairs?: Record<number, Review>;
 };
 export type RecordV2 = Omit<Input, "laterNames"> & {
   fingerprint: string; calls: Log[]; draft?: Point[]; repair?: Point[];
@@ -26,11 +28,16 @@ export async function restore<T>(path: string, fallback: T): Promise<T> {
 }
 
 export function fresh(input: Input): RecordV2 {
-  const fingerprint = createHash("sha256").update(JSON.stringify(["v2.0", input, models])).digest("hex");
+  const fingerprint = createHash("sha256").update(JSON.stringify([version, input, models])).digest("hex");
   return { stop: input.stop, sources: input.sources, dropped: input.dropped, fingerprint, calls: [], results: {} };
 }
 
-// Both checkers receive one shared draft and, if needed, the same one-shot repair.
+export function verifiedRows(input: Input, result: Outcome) {
+  return ordered(input, [...result.initial, ...(result.repairReview ?? []),
+    ...Object.values(result.seasonRepairs ?? {}).flat()]);
+}
+
+// Both checkers receive one shared draft and, if needed, the same one-shot stop repair.
 // The stop-only prompt cannot reuse claims or episode tags from earlier episodes.
 export async function evaluate(input: Input, run: RecordV2, checker: Model,
   ask: (stage: Stage) => Ask, persist: () => Promise<void>) {
@@ -56,8 +63,25 @@ export async function evaluate(input: Input, run: RecordV2, checker: Model,
     result.repairReview = review(last, run.repair, result.repairVerdicts);
     await persist();
   }
-  const rows = [...result.initial, ...(result.repairReview ?? [])];
-  if (covered(input, rows)) result.recap = render(input, rows);
+  // An earlier season can lose its only point during verification. Repair it
+  // once from its last available episode, applying exactly the same checks.
+  const seasons = new Set(input.sources.map(s => seasonOf(s.episode)));
+  for (const season of seasons) {
+    if (season === input.stop.season || result.seasonRepairs?.[season] ||
+        result.initial.some(p => p.kept && seasonOf(p.episode) === season)) continue;
+    const source = input.sources.filter(s => seasonOf(s.episode) === season && s.passages.length).at(-1);
+    if (!source) continue;
+    const episode = Number(source.episode.split("E")[1]);
+    const one = { ...input, stop: { ...input.stop, season, episode }, sources: [source] };
+    const points = (await generate(one, ask("repair"), true)).filter(p => p.episode === source.episode).slice(0, 1);
+    const verdicts = points.length ? await check(one, points, ask(`repair-${checker}`)) : [];
+    result.seasonRepairs ??= {};
+    result.seasonRepairs[season] = review(one, points, verdicts);
+    await persist();
+  }
+  const rows = verifiedRows(input, result);
+  if (covered(input, rows) && new Set(rows.map(p => seasonOf(p.episode))).size === seasons.size)
+    result.recap = render(input, rows);
   await persist();
   return result;
 }
@@ -65,7 +89,7 @@ export async function evaluate(input: Input, run: RecordV2, checker: Model,
 export async function runLive(input: Input, path: string, key: string, checkers: readonly Model[]) {
   const blank = fresh(input);
   const run = await restore(path, blank);
-  if (run.fingerprint !== blank.fingerprint) throw new Error("Stale v2 checkpoint for " + slug(input.stop));
+  if (run.fingerprint !== blank.fingerprint) throw new Error("Stale recap checkpoint for " + slug(input.stop));
   const persist = () => save(path, run);
   for (const checker of checkers) {
     if (run.results[checker]?.recap) continue;

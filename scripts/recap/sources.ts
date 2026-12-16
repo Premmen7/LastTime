@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Audit } from "../audit/collect";
 
 export const files = ["severance-tv", "the-bear", "breakingbad", "arcane", "shogun"];
-export const lengths = { short: 3, standard: 6, detailed: 10 };
+export const lengths = { short: 4, standard: 10, detailed: 20 };
 export type Length = keyof typeof lengths;
 export type Stop = { show: string; season: number; episode: number; length: Length };
 type Episode = Audit["episodes"][number];

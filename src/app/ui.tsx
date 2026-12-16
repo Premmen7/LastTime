@@ -11,6 +11,7 @@ const paths = {
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   list: "M8 5h13M8 12h13M8 19h13M3 5h.01M3 12h.01M3 19h.01",
   flag: "M5 21V4m0 1c4-6 9 5 15-1v11c-6 6-11-5-15 0",
+  bookmark: "M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5z",
   shield: "M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8.5 11.5l2.4 2.5 4.8-5",
   check: "M4 12l5 5L20 6",
   edit: "M13 6H4v14h14v-9M19 2l3 3-10 10-4 1 1-4z",

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fixtures } from "./fixtures";
 import type { Probe } from "./probes";
 import { fileURLToPath } from "node:url";
-import { check, defaultChecker, cost, generate, render, review, model, sonnet, type Ask, type Verdict } from "./engine";
+import { check, coveragePlan, defaultChecker, cost, generate, render, review, seasonOf, model, sonnet, type Ask, type Verdict } from "./engine";
 import { loadShow, names, prepare, tag, type Input } from "./sources";
 import { evaluate, fresh } from "./pipeline";
 import { suite } from "./suite";
@@ -13,6 +13,51 @@ import { suite } from "./suite";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const verdict = (id: number, evidence: string[]): Verdict => ({
   id, complete: true, likelySpoiler: false, claims: [{ claim: "test", supported: true, evidence, reason: "Fixture" }],
+});
+
+test("recency targets reserve every season, including stops near a season boundary", async () => {
+  const bear = prepare(await loadShow(root, "The Bear"), {show: "The Bear", season: 1, episode: 4, length: "short"});
+  assert.equal(coveragePlan(bear).target, 4);
+  assert.deepEqual(coveragePlan(bear).recent.map(r => r.points), [1, 1, 1, 1]);
+  const severance = await loadShow(root, "Severance");
+  for (const [length, target] of [["short", 5], ["standard", 10], ["detailed", 20]] as const) {
+    const input = prepare(severance, {show: "Severance", season: 2, episode: 7, length});
+    const plan = coveragePlan(input);
+    assert.equal(plan.target, target);
+    assert.deepEqual(plan.recent.map(g => g.episode), ["S2E4", "S2E5", "S2E6", "S2E7"]);
+    assert.equal(plan.recent.reduce((sum, g) => sum + g.points, 0), target * 0.8);
+    assert.ok(plan.earlier.some(g => g.season === 1));
+  }
+  const audit = await loadShow(root, "Breaking Bad");
+  for (const ep of audit.episodes.filter(e => e.episode !== null)) {
+    for (const length of ["short", "standard", "detailed"] as const) {
+      const input = prepare(audit, {show: audit.show, season: ep.season, episode: ep.episode!, length});
+      const plan = coveragePlan(input);
+      assert.equal([...plan.earlier, ...plan.recent].reduce((sum, g) => sum + g.points, 0), plan.target);
+      assert.deepEqual(new Set([...plan.earlier.map(g => g.season), ...plan.recent.map(g => seasonOf(g.episode))]),
+        new Set(input.sources.map(s => seasonOf(s.episode))));
+      assert.equal(plan.recent.at(-1)?.episode, tag(ep));
+    }
+  }
+});
+
+test("a filtered season requires a checked replacement in order, or delivery is blocked", async () => {
+  const input = prepare(await loadShow(root, "Severance"), {show: "Severance", season: 2, episode: 1, length: "short"});
+  for (const valid of [true, false]) {
+    const ask = (purpose: string): Ask => async (stage, _prompt, payload) => {
+      if (purpose.startsWith("repair")) {
+        assert.deepEqual((payload as {passages: unknown[]}).passages, input.sources.at(-2)!.passages);
+        if (stage === "generate") return { points: [{ episode: "S1E9", text: "Mark returns." }] };
+        return { verdicts: [verdict(0, valid ? ["S1E9.1"] : [])] };
+      }
+      if (stage === "generate") return { points: [
+        { episode: "S1E1", text: "Unsupported." }, { episode: "S2E1", text: "Mark wakes." },
+      ] };
+      return { verdicts: [verdict(0, []), verdict(1, ["S2E1.1"])] };
+    };
+    const result = await evaluate(input, fresh(input), sonnet, ask, async () => {});
+    assert.deepEqual(result.recap, valid ? ["[S1E9] Mark returns.", "[S2E1] Mark wakes."] : undefined);
+  }
 });
 
 test("20 distinct stops, no future passages, exact source choice and tagged evidence", async () => {

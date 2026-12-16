@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { findShow, maze, recapPath, sizes, type Choice, type Recap } from "@/lib/catalog";
+import { episodeId, findShow, maze, recapPath, sizes, type Choice, type Recap } from "@/lib/catalog";
 import { Icon } from "../../../ui";
 
 function Report({choice}: {choice: Choice}) {
@@ -31,6 +31,30 @@ function Report({choice}: {choice: Choice}) {
       </form>
     </dialog>
   </>;
+}
+
+function SeasonGroups({ lines, stop }: { lines: Recap["lines"]; stop: string }) {
+  const groups = new Map<number, Recap["lines"]>();
+  for (const line of lines) {
+    const season = Number(line.tag.slice(1, line.tag.indexOf("E")));
+    if (!groups.has(season)) groups.set(season, []);
+    groups.get(season)!.push(line);
+  }
+  // The final stop point is written as a standalone highlight and checked
+  // with the rest. Display it exactly once, with its original episode tag.
+  const highlight = lines.filter(line => line.tag === stop).at(-1);
+  return <article aria-label="Recap">
+    {Array.from(groups, ([season, points]) =>
+      <section key={season} className="recap-season" aria-labelledby={"season-" + season}>
+        <h2 id={"season-" + season}>Season {season}</h2>
+        {points.map((line, i) => line === highlight ?
+          <div key={i} className="left-off">
+            <h3><Icon name="bookmark" size={19}/>Where you left off</h3>
+            <p><span>{line.tag}</span>{line.text}</p>
+          </div> :
+          <p key={i}><span>{line.tag}</span>{line.text}</p>)}
+      </section>)}
+  </article>;
 }
 
 export default function Reader({choice}: {choice: Choice}) {
@@ -67,7 +91,7 @@ export default function Reader({choice}: {choice: Choice}) {
     : error ? <div className="empty" role="alert"><p>{error}</p><button onClick={()=>{setError("");setAttempt(attempt+1);}}>Try again</button></div>
     : !recap ? <div className="loading" role="status"><div className="glow"/>Preparing your recap…<p>New recaps take a moment to write and verify.</p></div>
     : <>
-      <article aria-label="Recap">{recap.lines.map(({tag,text},i)=><p key={i}><span>{tag}</span>{text}</p>)}</article>
+      <SeasonGroups lines={recap.lines} stop={episodeId(choice)}/>
       <footer className="sources">
         <p>Episode data from <a href={maze(findShow(choice.slug)!)}>TVmaze</a>. Adapted from {Array.from(new Set(recap.credits.map(c=>c.provider))).map((provider, i)=>
           <span key={provider}>{i>0?" and ":""}<a href={recap.credits.find(c=>c.provider===provider)!.url}>

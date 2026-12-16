@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { defaultChecker, model, readKey, sonnet } from "./engine";
 import { lengths, loadShow, prepare, showFile, type Length, type Stop } from "./sources";
 import { suite } from "./suite";
-import { models, pool, runLive, slug } from "./pipeline";
+import { models, pool, runLive, slug, version } from "./pipeline";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const output = join(root, "data", "recap-test");
@@ -26,11 +26,11 @@ async function main() {
   for (const id of new Set(targets.map(s => showFile(s.show)))) audits.set(id, await loadShow(root, id));
   await pool(targets, 3, async stop => {
     const input = prepare(audits.get(showFile(stop.show))!, stop);
-    const path = join(output, "v2-" + slug(stop) + ".json");
+    const path = join(output, version + "-" + slug(stop) + ".json");
     const selected = checker === "sonnet" ? sonnet : model;
     const run = await runLive(input, path, key, batch ? models : [selected]);
     for (const name of batch ? models : [selected] as const) {
-      if (!run.results[name]?.recap) throw new Error("No verified final episode after one repair for " + slug(stop));
+      if (!run.results[name]?.recap) throw new Error("Incomplete verified season or stop coverage for " + slug(stop));
     }
     if (!batch) console.log(run.results[selected]!.recap!.join("\n"));
   });

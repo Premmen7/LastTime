@@ -2,7 +2,7 @@ import "server-only";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { client, defaultChecker, model, readKey } from "../../scripts/recap/engine";
-import { evaluate, fresh, save } from "../../scripts/recap/pipeline";
+import { evaluate, fresh, save, verifiedRows } from "../../scripts/recap/pipeline";
 import { loadShow, prepare } from "../../scripts/recap/sources";
 import type { Recap, Choice } from "./catalog";
 import { cached, cachePath, serveRecap } from "./recap-service";
@@ -21,9 +21,8 @@ async function create(q: Choice, charge: (usd: number) => void): Promise<Recap> 
     run.calls.push({ ...call, purpose });
     charge(call.usd);
   }, defaultChecker), async () => {});
-  if (!outcome.recap) throw new Error("Stop coverage failed");
-  const lines = [...outcome.initial, ...(outcome.repairReview ?? [])]
-    .filter(p => p.kept).map(p => ({ tag: p.episode, text: p.text }));
+  if (!outcome.recap) throw new Error("Season or stop coverage failed");
+  const lines = verifiedRows(input, outcome).map(p => ({ tag: p.episode, text: p.text }));
   const credits = input.sources.filter(s => lines.some(l => l.tag === s.episode))
     .map(({ provider, url, episode }) => ({ provider, url, episode }));
   const recap = { lines, credits };
