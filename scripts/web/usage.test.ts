@@ -1,8 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { shows, cacheKey } from "../../src/lib/catalog";
+import { shows, cacheKey, poster } from "../../src/lib/catalog";
+import { unlockedTitles } from "../../src/lib/episode-options";
 import { sameOrigin, visitorIp } from "../../src/lib/request";
 import { loadShow, prepare, showFile } from "../recap/sources";
+
+test("initial and incremental title payloads stop at the selected episode and stay in season", () => {
+  const episodes = [
+    {season:1,episode:1,title:"Start"},
+    {season:1,episode:2,title:"Middle"},
+    {season:1,episode:3,title:"Future"},
+    {season:2,episode:1,title:"Next season"},
+  ];
+  assert.deepEqual(unlockedTitles(episodes,1,1),[{episode:1,title:"Start"}]);
+  assert.deepEqual(unlockedTitles(episodes,1,2,1),[{episode:2,title:"Middle"}]);
+  assert.deepEqual(unlockedTitles(episodes,1,1,2),[]);
+  assert.deepEqual(unlockedTitles(episodes,2,1),[{episode:1,title:"Next season"}]);
+});
 
 test("local requests use the peer, Vercel uses the platform header and HTTPS origin", () => {
   const original = process.env;
@@ -25,6 +39,7 @@ test("20 separate audited shows qualify and only eligible words reach the genera
   assert.equal(new Set(shows.map(s=>s.id)).size, 20);
   assert.equal(new Set(shows.map(s=>s.file)).size, 20);
   for (const show of shows) {
+    assert.equal(poster(show),"https://static.tvmaze.com/uploads/images/medium_portrait/"+show.image+".jpg");
     assert.equal(showFile(show.name), show.file);
     const audit = await loadShow(process.cwd(), show.slug);
     assert.ok(audit.endpoint.includes("/shows/" + show.id + "/"));

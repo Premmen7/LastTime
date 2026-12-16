@@ -19,10 +19,14 @@ export async function todayUsage(db: Reader = database()) {
   return result.rows[0];
 }
 
-export async function cached(key: string, db: Reader = database()): Promise<Recap | undefined> {
-  const result = await db.query<{ recap: Recap }>(
-    "select document->'recap' as recap from lasttime.recaps where cache_key=$1", [key]);
-  return result.rows[0]?.recap;
+export function cached(key: string, db?: Reader): Promise<Recap | undefined>;
+export function cached(key: string[], db?: Reader): Promise<Map<string, Recap>>;
+export async function cached(key: string | string[], db: Reader = database()): Promise<Recap | undefined | Map<string, Recap>> {
+  // Fetch all saved lengths for one stop in a single read. Never send model logs to the page.
+  const { rows } = await db.query<{ cache_key: string; recap: Recap }>(
+    "select cache_key, document->'recap' as recap from lasttime.recaps where cache_key=any($1::text[])",
+    [Array.isArray(key) ? key : [key]]);
+  return Array.isArray(key) ? new Map(rows.map(row => [row.cache_key, row.recap])) : rows[0]?.recap;
 }
 
 type Reservation = { id: string } | { hit: Recap } | { pending: string } | Limit;
@@ -53,7 +57,10 @@ export async function status(id: string, db: Reader = database()) {
 // Caller holds a short transaction. Serialize admission across all replicas,
 // then release the database connection before any model request.
 export async function reserve(db: PoolClient, key: string, visitor: string, ip: string): Promise<Reservation> {
+  const saved = await cached(key, db);
+  if (saved) return { hit: saved };
   await db.query("select pg_advisory_xact_lock(767791022)");
+  // A worker may have finished between our first read and acquiring the lock.
   const hit = await cached(key, db);
   if (hit) return { hit };
   await expire(db);

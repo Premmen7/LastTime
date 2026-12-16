@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
-import { findShow, showPath, sizes, type Size } from "@/lib/catalog";
+import { cacheKey, findShow, showPath, sizes, type Recap, type Size } from "@/lib/catalog";
 import { episodeAt } from "@/lib/episodes";
+import { cached } from "@/lib/usage";
 import { Back, Poster } from "../../../ui";
-import Reader from "./reader";
+import RecapTabs from "./reader";
 
 type Props = { params: Promise<{slug: string; stop: string}>; searchParams: Promise<{length?: string}> };
 export async function generateMetadata({ params }: Props) {
@@ -16,8 +17,14 @@ export default async function RecapPage({ params, searchParams }: Props) {
   const length = (await searchParams).length ?? "standard";
   if (!show || !match || typeof length !== "string" || !Object.hasOwn(sizes, length)) notFound();
   const where = { slug, season: Number(match[1]), episode: Number(match[2]) };
-  const ep = await episodeAt(where);
+  const choices = (Object.keys(sizes) as Size[]).map(length => ({ ...where, length }));
+  const [ep, copies] = await Promise.all([episodeAt(where), cached(choices.map(cacheKey))]);
   if (!ep) notFound();
+  const saved: Partial<Record<Size, Recap>> = {};
+  for (const choice of choices) {
+    const recap = copies.get(cacheKey(choice));
+    if (recap) saved[choice.length] = recap;
+  }
   return <section className="inner read">
     <Back href={showPath(where)}>Change episode</Back>
     <div className="recap-head">
@@ -25,6 +32,6 @@ export default async function RecapPage({ params, searchParams }: Props) {
       <div><p className="kicker">Your recap</p><h1>{show.name}</h1>
         <p>Through S{ep.season}E{ep.episode} <i/> {ep.title}</p></div>
     </div>
-    <Reader key={slug+stop+length} choice={{ ...where, length: length as Size }}/>
+    <RecapTabs key={slug+stop+length} choice={{ ...where, length: length as Size }} saved={saved}/>
   </section>;
 }

@@ -39,6 +39,16 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     await finish(db, slot.id, 0.023, {recap});
     assert.deepEqual(await status(slot.id,db),{recap});
     assert.deepEqual(await cached(key, db), recap);
+    assert.deepEqual(await cached([key, "another-length"], db), new Map([[key,recap]]));
+    const reads: string[] = [];
+    const tracked = Object.create(db);
+    tracked.query = (sql:string, params?:unknown[]) => {
+      reads.push(sql);
+      return db.query(sql,params);
+    };
+    assert.deepEqual(await reserve(tracked,key,"repeat",ip),{hit:recap});
+    assert.equal(reads.length,1);
+    assert.match(reads[0],/^select .* from lasttime\.recaps /i);
     assert.equal(await reportProblem(key, "mistake", "test", db), true);
     assert.equal(await reportProblem("not-saved", "mistake", "test", db), false);
     const unused = await reserve(db, "unused", "two", ip);

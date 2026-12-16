@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { findShow } from "@/lib/catalog";
 import { numbered } from "@/lib/episodes";
+import { unlockedTitles } from "@/lib/episode-options";
 import { Back, Poster } from "../../ui";
 import Picker from "./picker";
 
@@ -15,8 +16,8 @@ export default async function ShowPage({ params, searchParams }: Props) {
   const query = await searchParams;
   const season = Number(query.season ?? 1), episode = Number(query.episode ?? 1);
   if (!all.some(e => e.season === season && e.episode === episode)) notFound();
-  const options = all.map(e => ({ season: e.season, episode: e.episode,
-    title: e.season === season && e.episode <= episode ? e.title : null }));
+  const options = all.map(({season,episode}) => ({season,episode}));
+  const titles = unlockedTitles(all, season, episode);
   return <section className="inner pick">
     <Back/>
     <div className="show-panel">
@@ -24,7 +25,8 @@ export default async function ShowPage({ params, searchParams }: Props) {
       <div className="show-copy">
         <p className="kicker">{show.year} <i/> {new Set(all.map(e=>e.season)).size} {all.some(e=>e.season>1)?"seasons":"season"}</p>
         <h1>{show.name}</h1>
-        <Picker slug={show.slug} season={season} episode={episode} options={options}/>
+        <Picker key={show.slug+":"+season+":"+episode} slug={show.slug} season={season} episode={episode}
+          options={options} initialTitles={titles}/>
       </div>
     </div>
   </section>;

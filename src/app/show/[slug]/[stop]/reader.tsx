@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { episodeId, findShow, maze, recapPath, sizes, type Choice, type Recap } from "@/lib/catalog";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { episodeId, findShow, maze, recapPath, sizes, type Choice, type Recap, type Size } from "@/lib/catalog";
 import { Icon } from "../../../ui";
 
 function Report({choice}: {choice: Choice}) {
@@ -68,8 +68,27 @@ function SeasonGroups({ lines, stop }: { lines: Recap["lines"]; stop: string }) 
   </article>;
 }
 
-export default function Reader({choice}: {choice: Choice}) {
-  const [recap, setRecap] = useState<Recap>();
+function RecapBody({choice, recap}: {choice: Choice; recap: Recap}) {
+  return <>
+    <SeasonGroups lines={recap.lines} stop={episodeId(choice)}/>
+    {!!recap.others?.length && <section className="cast">
+      <h2>Also in the story</h2>
+      <Reminders people={recap.others}/>
+    </section>}
+    <footer className="sources">
+      <p>“First seen” uses the earliest mention in the episode summaries available through your stop.</p>
+      <p>Episode data from <a href={maze(findShow(choice.slug)!)}>TVmaze</a>. Adapted from {Array.from(new Set(recap.credits.map(c=>c.provider))).map((provider, i)=>
+        <span key={provider}>{i>0?" and ":""}<a href={recap.credits.find(c=>c.provider===provider)!.url}>
+          {provider==="wikipedia"?"Wikipedia":"Fandom"} contributors</a></span>)}. <Link href="/credits">CC BY-SA · Credits</Link></p>
+      <details><summary>Episode sources</summary>{recap.credits.map(c=>
+        <a key={c.episode} href={c.url} target="_blank" rel="noreferrer">{c.episode} · {c.provider==="wikipedia"?"Wikipedia":"Fandom"} ↗</a>)}</details>
+      <Report choice={choice}/>
+    </footer>
+  </>;
+}
+
+// Only mounted for an unsaved length after a real page visit or tab click.
+function Reader({choice, onReady}: {choice: Choice; onReady: (recap: Recap) => void}) {
   const [error, setError] = useState("");
   const [paused, setPaused] = useState(false);
   const [attempt,setAttempt] = useState(0);
@@ -78,11 +97,12 @@ export default function Reader({choice}: {choice: Choice}) {
     const scope = new AbortController();
     let poll: ReturnType<typeof setTimeout>;
     let job = "";
-    const deadline = setTimeout(()=>{
+    let deadline: ReturnType<typeof setTimeout>;
+    const timeout = () => {
       scope.abort();
       clearTimeout(poll);
       setError("This recap took too long. Please try again.");
-    },300_000);
+    };
     const load = async () => {
       const signal = AbortSignal.any([scope.signal,AbortSignal.timeout(20_000)]);
       try {
@@ -105,43 +125,63 @@ export default function Reader({choice}: {choice: Choice}) {
           setError(json.error || "The recap service returned an unexpected response.");
           return;
         }
-        setRecap(json);
+        onReady(json);
       } catch {
         clearTimeout(deadline);
         if (!scope.signal.aborted) setError("We lost contact with the recap service. Please try again.");
       }
     };
-    poll = setTimeout(load,0);
-    return ()=>{clearTimeout(poll);clearTimeout(deadline);scope.abort();};
-  },[choice,attempt]);
+    const start = () => {
+      deadline = setTimeout(timeout,300_000);
+      poll = setTimeout(load,0);
+    };
+    if ("prerendering" in document && document.prerendering) {
+      document.addEventListener("prerenderingchange", start, {once:true});
+    } else start();
+    return ()=>{
+      document.removeEventListener("prerenderingchange",start);
+      clearTimeout(poll);
+      clearTimeout(deadline);
+      scope.abort();
+    };
+  },[choice,attempt,onReady]);
+  if (paused) return <div className="empty" role="status">
+    <h2>New recaps are paused for today.</h2>
+    <p>Saved recaps are still available. Try another length or come back after midnight Toronto time.</p>
+  </div>;
+  if (error) return <div className="empty" role="alert"><p>{error}</p>
+    <button onClick={()=>{setError("");setProgress("Reading episodes");setAttempt(attempt+1);}}>Try again</button>
+  </div>;
+  return <div className="loading" role="status"><div className="glow"/>{progress}…
+    <p>You can leave this page and return to the same recap.</p>
+  </div>;
+}
+
+type Copies = Partial<Record<Size, Recap>>;
+
+export default function RecapTabs({choice, saved}: {choice: Choice; saved: Copies}) {
+  const [length,setLength] = useState(choice.length);
+  const [generated,setGenerated] = useState<Copies>({});
+  const selected = useMemo(() => ({...choice, length}), [choice,length]);
+  const remember = useCallback((recap: Recap) => {
+    setGenerated(previous => ({...previous,[length]:recap}));
+  }, [length]);
+  const current = saved[length] ?? generated[length];
   const path = recapPath(choice);
   return <>
     <div className="lengths" role="group" aria-label="Recap length">
-      {Object.entries(sizes).map(([id,label])=><Link key={id} prefetch={false}
-        href={path+(id==="standard"?"":"?length="+id)} scroll={false} replace
-        aria-current={choice.length===id?"page":undefined}>{label}</Link>)}
+      {(Object.keys(sizes) as Size[]).map(id => {
+        const href = path + (id === "standard" ? "" : "?length=" + id);
+        return <a key={id} href={href} aria-current={length===id?"page":undefined}
+          onClick={event => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+            event.preventDefault();
+            setLength(id);
+            window.history.replaceState(null, "", href);
+          }}>{sizes[id]}</a>;
+      })}
     </div>
-    {paused ? <div className="empty" role="status">
-      <h2>New recaps are paused for today.</h2>
-      <p>Saved recaps are still available. Try another length or come back after midnight Toronto time.</p>
-    </div>
-    : error ? <div className="empty" role="alert"><p>{error}</p><button onClick={()=>{setError("");setProgress("Reading episodes");setAttempt(attempt+1);}}>Try again</button></div>
-    : !recap ? <div className="loading" role="status"><div className="glow"/>{progress}…<p>You can leave this page and return to the same recap.</p></div>
-    : <>
-      <SeasonGroups lines={recap.lines} stop={episodeId(choice)}/>
-      {!!recap.others?.length && <section className="cast">
-        <h2>Also in the story</h2>
-        <Reminders people={recap.others}/>
-      </section>}
-      <footer className="sources">
-        <p>“First seen” uses the earliest mention in the episode summaries available through your stop.</p>
-        <p>Episode data from <a href={maze(findShow(choice.slug)!)}>TVmaze</a>. Adapted from {Array.from(new Set(recap.credits.map(c=>c.provider))).map((provider, i)=>
-          <span key={provider}>{i>0?" and ":""}<a href={recap.credits.find(c=>c.provider===provider)!.url}>
-            {provider==="wikipedia"?"Wikipedia":"Fandom"} contributors</a></span>)}. <Link href="/credits">CC BY-SA · Credits</Link></p>
-        <details><summary>Episode sources</summary>{recap.credits.map(c=>
-          <a key={c.episode} href={c.url} target="_blank" rel="noreferrer">{c.episode} · {c.provider==="wikipedia"?"Wikipedia":"Fandom"} ↗</a>)}</details>
-        <Report choice={choice}/>
-      </footer>
-    </>}
+    {current ? <RecapBody key={length} choice={selected} recap={current}/>
+      : <Reader key={length} choice={selected} onReady={remember}/>}
   </>;
 }

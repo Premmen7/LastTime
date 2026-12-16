@@ -32,7 +32,8 @@ export function Poster({ show, lazy = false }: { show: Show; lazy?: boolean }) {
   // The image request goes directly to TVmaze rather than a local image optimizer.
   return <span className="poster">
     {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img src={poster(show)} alt="" width="420" height="590" loading={lazy ? "lazy" : "eager"} referrerPolicy="no-referrer"/>
+    <img src={poster(show)} alt="" width="210" height="295" decoding="async"
+      loading={lazy ? "lazy" : "eager"} referrerPolicy="no-referrer"/>
   </span>;
 }
 

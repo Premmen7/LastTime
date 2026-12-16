@@ -2,7 +2,7 @@
 import { shows, type Show } from "./shows";
 export { shows, type Show };
 export const findShow = (slug: string) => shows.find(show => show.slug === slug);
-export const poster = (show: Show) => "https://static.tvmaze.com/uploads/images/original_untouched/" + show.image + ".jpg";
+export const poster = (show: Show) => "https://static.tvmaze.com/uploads/images/medium_portrait/" + show.image + ".jpg";
 export const maze = (show: Show) => "https://www.tvmaze.com/shows/" + show.id + "/" +
   (show.slug === "arcane" ? "arcane-league-of-legends" : show.slug);
 export const sizes = { short: "30-second", standard: "Standard", detailed: "Detailed" };

@@ -1,13 +1,17 @@
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { database } from "./database";
+import type { Episode } from "./episode-options";
 import { findShow, sizes, type Choice, type Selection } from "./catalog";
 
-export async function numbered(slug: string) {
-  if (!findShow(slug)) return [];
-  type Episode = { season: number; episode: number; title: string };
+const catalogEpisodes = unstable_cache(async (slug: string) => {
   const { rows } = await database().query<{episodes: Episode[]}>(
     "select episodes from lasttime.shows where slug=$1 and coverage>=0.8", [slug]);
   return rows[0]?.episodes ?? [];
+}, ["numbered-episodes"], { revalidate: 3600 });
+
+export async function numbered(slug: string) {
+  return findShow(slug) ? catalogEpisodes(slug) : [];
 }
 
 export function validSelection(v: unknown): v is Selection {
