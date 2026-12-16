@@ -41,7 +41,7 @@ const common = new Set(("A An The And Or But Yet So This That These Those He She
   "Mr Mrs Ms Dr Sgt Lt Capt Gen One Two Several Things Suddenly Eventually Initially Finally").split(" "));
 export function names(text: string) {
   const terms = new Set<string>();
-  for (const hit of text.matchAll(/\p{Lu}[\p{L}\p{M}\d]*(?:[-'’][\p{Lu}\d][\p{L}\d]*)*(?:\s+(?:(?:of|the|and|at|de|da|in)\s+)?\p{Lu}[\p{L}\p{M}\d]*(?:[-'’][\p{Lu}\d][\p{L}\d]*)*)*/gu)) {
+  for (const hit of text.matchAll(/\p{Lu}[\p{L}\p{M}\d]*(?:[-'’][\p{Lu}\d][\p{L}\d]*)*(?:\s+(?:(?:of|the|de|da)\s+)?\p{Lu}[\p{L}\p{M}\d]*(?:[-'’][\p{Lu}\d][\p{L}\d]*)*)*/gu)) {
     const parts = hit[0].split(/\s+/);
     const words = parts.filter(w => /^\p{Lu}/u.test(w) && !common.has(w));
     for (const w of words) terms.add(w);
@@ -86,8 +86,10 @@ export function prepare(audit: Audit, stop: Stop) {
   if (end < 0 || !Object.hasOwn(lengths, stop.length)) throw new Error("Invalid stop point or length.");
   const first = timelines.get(audit) ?? firstAppearances(episodes);
   timelines.set(audit, first);
+  // This predicate stays local. Future names never enter JSON or a model prompt.
+  const laterNames = (text: string) => names(text).filter(term => (first.get(term) ?? -1) > end);
   const dropped: { episode: string; reason: string; sentence?: number }[] = [];
-  const sources = episodes.slice(0, end + 1).map((ep, index) => {
+  const sources = episodes.slice(0, end + 1).map(ep => {
     const episode = tag(ep);
     const provider = selected(ep);
     const source = ep.sources[provider];
@@ -95,7 +97,7 @@ export function prepare(audit: Audit, stop: Stop) {
     if (clipped) dropped.push({ episode, reason: "non-plot section" });
     const passages = lines.flatMap((text, n) => {
       const reason = hints(text) ? "forward reference or metadata" :
-        names(text).some(t => (first.get(t) ?? index) > index) ? "later name or event" : "";
+        laterNames(text).length ? "later name or event" : "";
       if (reason) {
         dropped.push({ episode, sentence: n + 1, reason });
         return [];
@@ -105,7 +107,7 @@ export function prepare(audit: Audit, stop: Stop) {
     return { episode, provider, url: source.url, license: source.license,
       revision: "revision" in source ? source.revision : null, passages };
   });
-  return { stop: { ...stop, show: audit.show }, sources, dropped };
+  return { stop: { ...stop, show: audit.show }, sources, dropped, laterNames };
 }
 export type Input = ReturnType<typeof prepare>;
 

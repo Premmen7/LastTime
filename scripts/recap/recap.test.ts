@@ -1,13 +1,18 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fixtures } from "./fixtures";
+import type { Probe } from "./probes";
 import { fileURLToPath } from "node:url";
-import { check, cost, generate, render, review, type Verdict } from "./engine";
-import { loadShow, prepare, tag, type Input } from "./sources";
+import { check, defaultChecker, cost, generate, render, review, model, sonnet, type Ask, type Verdict } from "./engine";
+import { loadShow, names, prepare, tag, type Input } from "./sources";
+import { evaluate, fresh } from "./pipeline";
 import { suite } from "./suite";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const verdict = (id: number, evidence: string[]): Verdict => ({
-  id, supported: true, evidence, unknownNames: [], likelySpoiler: false, reason: "Test fixture",
+  id, complete: true, likelySpoiler: false, claims: [{ claim: "test", supported: true, evidence, reason: "Fixture" }],
 });
 
 test("20 distinct stops, no future passages, exact source choice and tagged evidence", async () => {
@@ -33,13 +38,13 @@ test("20 distinct stops, no future passages, exact source choice and tagged evid
       // Synthetic responses test the plumbing only. Never persist them or count them as API results.
       const ask = async (stage: string, _system: string, payload: object) => {
         stages.push(stage);
-        assert.deepEqual((payload as { passages: unknown[] }).passages, input.sources.flatMap(s => s.passages));
+        assert.deepEqual((payload as { passages: unknown[] }).passages, stage === "generate" ? input.sources.flatMap(s => s.passages) : last.passages);
         if (stage === "generate") return { points: [
           { episode: last.episode, text: passage.text },
           { episode: last.episode, text: "Zyqx arrives." },
           { episode: "S99E9", text: "Someone follows." },
         ] };
-        return { verdicts: [verdict(0, [passage.id]), verdict(1, [passage.id]), verdict(2, [passage.id])] };
+        return { verdicts: [verdict(0, [passage.id]), verdict(1, []), verdict(2, [passage.id])] };
       };
       const draft = await generate(input, ask);
       const checked = review(input, draft, await check(input, draft, ask));
@@ -65,22 +70,75 @@ test("later people, places, events, commentary and Fandom sections cannot enter 
   assert.doesNotMatch(JSON.stringify(input), /Zorvia|Zenda|Lantern|Secrets leak/);
 });
 
-test("reject missing, duplicate, wrong-episode, unsupported, partial name and spoiler verdicts", async () => {
+test("reject missing, duplicate, wrong-episode, incomplete, unsupported and spoiler verdicts", async () => {
   const input: Input = prepare(await loadShow(root, "Severance"), suite[1]);
   const point = { episode: "S1E1", text: "Mark works at Lumon." };
   const yes = verdict(0, ["S1E1.1"]);
   for (const results of [[], [yes, yes], [verdict(0, [])], [verdict(0, ["S1E2.1"])],
-    [{ ...yes, supported: false }], [{ ...yes, unknownNames: ["Zyqx"] }], [{ ...yes, likelySpoiler: true }]]) {
+    [{ ...yes, complete: false }], [{ ...yes, claims: [] }],
+    [{ ...yes, claims: [...yes.claims, { ...yes.claims[0], supported: false }] }], [{ ...yes, likelySpoiler: true }]]) {
     const checked = review(input, [point], results);
     assert.equal(checked[0].kept, false);
-    assert.deepEqual(render(input, checked), ["[S1E5] not covered"]);
+    assert.throws(() => render(input, checked), /No verified/);
   }
-  for (const text of ["Mar works at Lumon.", "Mark returns next season."]) {
-    assert.equal(review(input, [{ ...point, text }], [yes])[0].kept, false);
-  }
+  assert.equal(review(input, [{ ...point, text: "Mark returns next season." }], [yes])[0].kept, false);
 });
 
 test("per-request pricing changes only above 100K input tokens", () => {
+  assert.equal(cost({ input_tokens: 1000, output_tokens: 1000 }, sonnet), 0.012);
   assert.equal(cost({ input_tokens: 100000, output_tokens: 1000 }), 0.0105);
   assert.equal(cost({ input_tokens: 110000, output_tokens: 1000 }), 0.0575);
+});
+
+test("joined names, earlier names and unseen tokens are allowed, future names are not", async () => {
+  assert.deepEqual(names("Cobel and Mark join Luca in Copenhagen."), ["Cobel", "Mark", "Luca", "Copenhagen"]);
+  const a = await loadShow(root, "Severance");
+  a.episodes[0].sources.wikipedia.text = "Cobel and Mark arrive.";
+  a.episodes[1].sources.wikipedia.text = "He waits.";
+  a.episodes[2].sources.wikipedia.text = "Zorvia arrives.";
+  const input = prepare(a, { ...suite[0], episode: 2 });
+  const testName = (text: string) => review(input, [{ episode: "S1E2", text }], [verdict(0, ["S1E2.1"])])[0];
+  assert.ok(testName("Cobel and Mark wait.").kept);
+  assert.ok(testName("Riding alone, Mark waits.").kept);
+  assert.deepEqual(testName("Cobel and Zorvia wait.").futureNames, ["Zorvia"]);
+  assert.ok(!JSON.stringify(input).includes("Zorvia"));
+});
+
+test("a single shared repair sees only the final episode and each checker rechecks it", async () => {
+  const input = prepare(await loadShow(root, "Severance"), suite[1]);
+  for (const repairValid of [true, false]) {
+    const run = fresh(input);
+    const stages: string[] = [];
+    const ask = (purpose: string): Ask => async (stage, _prompt, payload) => {
+      stages.push(purpose);
+      if (purpose.startsWith("repair")) {
+        assert.deepEqual((payload as {passages: unknown[]}).passages, input.sources.at(-1)!.passages);
+        if (stage === "generate") return { points: [{ episode: "S1E5", text: "Helly returns to work." }] };
+        return { verdicts: [verdict(0, repairValid ? ["S1E5.1"] : [])] };
+      }
+      if (stage === "generate") return { points: [
+        { episode: "S1E1", text: "Mark is promoted." }, { episode: "S1E5", text: "Unsupported claim." },
+      ] };
+      return { verdicts: [verdict(0, ["S1E1.1"]), verdict(1, [])] };
+    };
+    for (const checker of [model, sonnet, model] as const) {
+      const result = await evaluate(input, run, checker, ask, async () => {});
+      assert.deepEqual(result.recap, repairValid ? ["[S1E1] Mark is promoted.", "[S1E5] Helly returns to work."] : undefined);
+    }
+    assert.deepEqual(stages, ["draft", model, "repair", "repair-" + model, sonnet, "repair-" + sonnet]);
+  }
+});
+
+const probePath = (i: number) => join(root, "data", "recap-test", "probe-" + i + ".json");
+test("the default live checker rejects all seven planted errors and accepts their true controls", {
+  skip: !existsSync(probePath(0)) && "Run scripts/recap/probes.ts first to populate the ignored live records.",
+}, () => {
+  for (const [i, fixture] of fixtures.entries()) {
+    const probe = JSON.parse(readFileSync(probePath(i), "utf8")) as Probe;
+    assert.deepEqual(probe.fixture, fixture);
+    const trial = probe.results[defaultChecker]!;
+    assert.ok(trial.caught && trial.controlAccepted, fixture.issue);
+    const bad = trial.verdicts.find(v => v.id === i % 2);
+    assert.ok(bad && "claims" in bad && bad.claims.some(c => !c.supported), fixture.issue);
+  }
 });
