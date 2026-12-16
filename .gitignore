@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Episode summary audit
+/data/audit/*.json
+/scripts/audit/node_modules/
