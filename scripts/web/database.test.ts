@@ -57,6 +57,7 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     await db.query(`update lasttime.reservations set created=now()-interval '1 hour' where ip=$1`,[digest(ip)]);
     assert.ok("id" in await reserve(db, "later", "fresh", ip));
     await db.query("update lasttime.reservations set created=now()-interval '2 days'");
+    assert.equal(dailyLimit, 50);
     await db.query(`insert into lasttime.reservations(id,visitor,ip)
       select 'site'||n,'v'||n,'ip'||n from generate_series(1,$1::int) n`,[dailyLimit-1]);
     assert.ok("id" in await reserve(db, "last", "visitor", ip));

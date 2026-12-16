@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import type { Recap } from "./catalog";
 import { database } from "./database";
 
-export const dailyLimit = 200;
+export const dailyLimit = 50;
 const hourlyLimit = 10;
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 export type Limit = { limit: "daily" } | { limit: "hourly"; retry: number };
