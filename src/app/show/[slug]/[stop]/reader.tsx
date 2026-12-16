@@ -36,6 +36,7 @@ function Report({choice}: {choice: Choice}) {
 export default function Reader({choice}: {choice: Choice}) {
   const [recap, setRecap] = useState<Recap>();
   const [error, setError] = useState("");
+  const [paused, setPaused] = useState(false);
   const [attempt,setAttempt] = useState(0);
   useEffect(()=>{
     const abort = new AbortController();
@@ -44,6 +45,7 @@ export default function Reader({choice}: {choice: Choice}) {
         const res = await fetch("/api/recap", {method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify(choice),signal:abort.signal});
         const json = await res.json();
+        if (json.paused) { setPaused(true); return; }
         if(!res.ok) {setError(json.error ?? "Please refresh the page and try again.");return;}
         setRecap(json);
       } catch { if(!abort.signal.aborted) setError("Couldn’t load your recap. Please check your connection."); }
@@ -58,7 +60,11 @@ export default function Reader({choice}: {choice: Choice}) {
         href={path+(id==="standard"?"":"?length="+id)} scroll={false} replace
         aria-current={choice.length===id?"page":undefined}>{label}</Link>)}
     </div>
-    {error ? <div className="empty" role="alert"><p>{error}</p><button onClick={()=>{setError("");setAttempt(attempt+1);}}>Try again</button></div>
+    {paused ? <div className="empty" role="status">
+      <h2>New recaps are paused for today.</h2>
+      <p>Saved recaps are still available. Try another length or come back after midnight Toronto time.</p>
+    </div>
+    : error ? <div className="empty" role="alert"><p>{error}</p><button onClick={()=>{setError("");setAttempt(attempt+1);}}>Try again</button></div>
     : !recap ? <div className="loading" role="status"><div className="glow"/>Preparing your recap…<p>New recaps take a moment to write and verify.</p></div>
     : <>
       <article aria-label="Recap">{recap.lines.map(({tag,text},i)=><p key={i}><span>{tag}</span>{text}</p>)}</article>

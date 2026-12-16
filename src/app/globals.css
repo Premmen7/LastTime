@@ -61,6 +61,14 @@ i{display:inline-block;width:3px;height:3px;vertical-align:middle;margin:0 7px 2
 .rows .card>svg{display:block;margin-left:auto}
 .empty,.loading{padding:54px 20px;text-align:center;border:1px dashed #363842;border-radius:14px;color:#c8cbd3;overflow-wrap:anywhere}
 .empty button{color:var(--accent);margin-top:15px}
+.empty h2{color:var(--ink);margin-bottom:12px}
+.empty p{line-height:1.55}
+.admin{width:min(100%,480px)}
+.admin form,.admin form button{margin-top:24px}
+.admin input{display:block;width:100%;margin-top:9px;border:1px solid #393b46;border-radius:10px;padding:14px;background:var(--panel);font-size:16px}
+.admin p:not(.kicker){margin-top:16px;line-height:1.6;color:var(--muted)}
+.admin p.total:not(.kicker){font-size:30px;color:var(--accent);font-variant-numeric:tabular-nums}
+.admin p[role=alert]{color:#ffaaa9}
 .inner{margin:auto;max-width:760px;padding:40px 0 80px}
 .back{width:fit-content;font-size:14px;color:var(--muted);gap:9px;margin-bottom:42px}
 .pick{max-width:920px}
