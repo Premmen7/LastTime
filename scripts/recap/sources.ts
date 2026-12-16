@@ -105,7 +105,7 @@ export function prepare(audit: Audit, stop: Stop) {
       return [{ id: episode + "." + (n + 1), text }];
     });
     return { episode, provider, url: source.url, license: source.license,
-      revision: "revision" in source ? source.revision : null, passages };
+      revision: "revision" in source ? source.revision : null, passages } as const;
   });
   return { stop: { ...stop, show: audit.show }, sources, dropped, laterNames };
 }

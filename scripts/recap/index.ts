@@ -29,7 +29,7 @@ async function main() {
     const path = join(output, "v2-" + slug(stop) + ".json");
     const selected = checker === "sonnet" ? sonnet : model;
     const run = await runLive(input, path, key, batch ? models : [selected]);
-    for (const name of batch ? models : [selected]) {
+    for (const name of batch ? models : [selected] as const) {
       if (!run.results[name]?.recap) throw new Error("No verified final episode after one repair for " + slug(stop));
     }
     if (!batch) console.log(run.results[selected]!.recap!.join("\n"));
