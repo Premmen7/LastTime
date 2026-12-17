@@ -7,9 +7,10 @@ import type { Probe } from "./probes";
 import { fileURLToPath } from "node:url";
 import { check, coveragePlan, defaultChecker, cost, generate, render, review, seasonOf, model, sonnet, type Ask, type Verdict } from "./engine";
 import { loadShow, names, prepare, tag, type Input } from "./sources";
-import { evaluate, evaluatePlot, fresh } from "./pipeline";
+import { evaluate, evaluatePlot, fresh, storyPoints } from "./pipeline";
 import { annotate, identify, introduce, inventory } from "./characters";
 import { suite } from "./suite";
+import { recapDocument } from "../../src/lib/recap-service";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const verdict = (id: number, evidence: string[]): Verdict => ({
@@ -26,7 +27,7 @@ test("recency targets reserve every season, including stops near a season bounda
     const plan = coveragePlan(input);
     assert.equal(plan.target, target);
     assert.deepEqual(plan.recent.map(g => g.episode), ["S2E4", "S2E5", "S2E6", "S2E7"]);
-    assert.equal(plan.recent.reduce((sum, g) => sum + g.points, 0), target * 0.8);
+    assert.equal(plan.recent.reduce((sum, g) => sum + g.points, 0), length === "standard" ? 7 : target * 0.8);
     assert.ok(plan.earlier.some(g => g.season === 1));
   }
   const audit = await loadShow(root, "Breaking Bad");
@@ -185,6 +186,91 @@ test("a single shared repair sees only the final episode and each checker rechec
 });
 
 const probePath = (i: number) => join(root, "data", "recap-test", "probe-" + i + ".json");
+test("longer stories reserve setup and finale episodes for every earlier season", async () => {
+  const data = await loadShow(root,"Breaking Bad");
+  for (const length of ["short","standard","detailed"] as const) {
+    const input = prepare(data,{show:"Breaking Bad",season:4,episode:10,length});
+    assert.deepEqual(coveragePlan(input).anchors, length === "short" ? [] : [
+      {season:1,setup:"S1E1",finale:"S1E7"},
+      {season:2,setup:"S2E1",finale:"S2E13"},
+      {season:3,setup:"S3E1",finale:"S3E13"},
+    ]);
+  }
+});
+
+test("check the premise separately from plot coverage and repair missing setup even with two late lines", async () => {
+  const input = prepare(await loadShow(root,"Severance"),
+    {show:"Severance",season:2,episode:3,length:"standard"});
+  const run = fresh(input);
+  const ask = (purpose:string): Ask => async (stage,_prompt,payload) => {
+    if (purpose === "draft") return {
+      premises:["Mark learns a secret.","Mark works at Lumon."],
+      points:[{episode:"S1E8",text:"Mark runs."},{episode:"S1E9",text:"Mark wakes."},
+        {episode:"S2E3",text:"Mark walks."}]};
+    if (purpose === "repair") {
+      assert.deepEqual((payload as {requiredEpisodes:string[]}).requiredEpisodes,["S1E1"]);
+      return {points:[{episode:"S1E1",text:"Mark arrives."}]};
+    }
+    assert.equal(stage,"check");
+    if (purpose === sonnet) return {verdicts:[verdict(0,["S1E8.1"]),verdict(1,["S1E9.1"]),
+      verdict(2,["S2E3.1"]),{...verdict(3,["S1E1.1"]),likelySpoiler:true},verdict(4,["S1E1.1"])]};
+    return {verdicts:[verdict(0,["S1E1.1"])]};
+  };
+  const {result,rows} = await evaluatePlot(input,run,sonnet,ask,async()=>{});
+  assert.deepEqual(rows.map(p=>p.episode),["S1E1","S1E8","S1E9","S2E3"]);
+  assert.deepEqual(storyPoints(input,result).points.map(p=>p.text),
+    ["Mark works at Lumon.","Mark arrives.","Mark runs.","Mark wakes.","Mark walks."]);
+});
+
+test("the cached story preserves checked wording and introduces a person once across premise and plot", async () => {
+  const choice = {slug:"severance",season:1,episode:2,length:"standard"} as const;
+  const input = prepare(await loadShow(root,"Severance"),{...choice,show:"Severance"});
+  const run = fresh(input);
+  const ask = (purpose:string): Ask => async stage => {
+    if (purpose === "draft") return {
+      premises:["Mark works at Lumon."],
+      points:[{episode:"S1E1",text:"Mark arrives."},{episode:"S1E1",text:"Mark wakes."},
+        {episode:"S1E2",text:"Mark walks."}]};
+    if (stage === "cast") return {nonPeople:["Lumon"],characters:[
+      {name:"Mark",aliases:[],episode:"S1E1",description:"the company owner",
+        alternate:"a Lumon employee",alternateEpisode:"S1E1"}]};
+    if (purpose === "characters") return {verdicts:[verdict(0,[]),verdict(1,["S1E1.1"])]};
+    return {verdicts:[verdict(0,["S1E1.1"]),verdict(1,["S1E1.1"]),verdict(2,["S1E2.1"]),verdict(3,["S1E1.1"])]};
+  };
+  await evaluate(input,run,defaultChecker,ask,async()=>{});
+  const {recap} = recapDocument(choice,input,run);
+  assert.equal(recap.premise?.text,"Mark works at Lumon.");
+  assert.deepEqual(recap.premise?.introductions,[{name:"Mark",description:"a Lumon employee",offset:0,first:"S1E1"}]);
+  assert.deepEqual(recap.lines.flatMap(l=>l.introductions),[]);
+  assert.deepEqual(recap.lines.map(l=>l.text),["Mark arrives.","Mark wakes.","Mark walks."]);
+  assert.deepEqual(recap.credits.map(c=>c.episode),["S1E1","S1E2"]);
+  assert.doesNotMatch(JSON.stringify(recap),/company owner/);
+});
+
+test("a rejected premise gets one pilot-only repair without altering the plot", async () => {
+  const input = prepare(await loadShow(root,"Severance"),{show:"Severance",season:1,episode:2,length:"standard"});
+  const run = fresh(input);
+  let attempts = 0;
+  const ask = (purpose:string): Ask => async (stage,_prompt,body) => {
+    if (purpose === "draft") return {premises:["Unverified opening."],points:[
+      {episode:"S1E1",text:"Mark arrives."},{episode:"S1E1",text:"Mark waits."},{episode:"S1E2",text:"Mark leaves."}]};
+    if (purpose.startsWith("repair")) {
+      assert.deepEqual((body as {passages:unknown[]}).passages,input.sources[0].passages);
+      if (stage === "generate") {
+        attempts++;
+        return {premises:["Unsupported.","Mark works at Lumon."]};
+      }
+      return {verdicts:[verdict(0,[]),verdict(1,["S1E1.1"])]};
+    }
+    if (stage === "cast") return {characters:[],nonPeople:[]};
+    return {verdicts:[verdict(0,["S1E1.1"]),verdict(1,["S1E1.1"]),verdict(2,["S1E2.1"]),verdict(3,[])]};
+  };
+  const outcome = await evaluate(input,run,defaultChecker,ask,async()=>{});
+  assert.equal(attempts,1);
+  assert.deepEqual(storyPoints(input,outcome).points.map(p=>p.text),
+    ["Mark works at Lumon.","Mark arrives.","Mark waits.","Mark leaves."]);
+});
+
 test("one stop repair can recover two missing sentences without accepting an unsupported spare", async () => {
   const input = prepare(await loadShow(root,"Wednesday"),
     {show:"Wednesday",season:1,episode:3,length:"short"});
@@ -220,7 +306,8 @@ test("three supported lines survive one-line seasons, a failed stop repair and u
   };
   const result = await evaluate(input,fresh(input),sonnet,ask,async()=>{},e=>events.push(e));
   assert.deepEqual(result.recap,["[S1E1] Mark works.","[S2E1] Mark wakes.","[S2E2] Mark walks."]);
-  assert.equal(repairs,1);
+  assert.equal(repairs,2);
+  assert.ok(events.some(e=>e.section==="season-1" && e.retries===1));
   assert.equal(cast,1);
   assert.ok(events.some(e=>e.section==="plot" && e.reason.includes("missing evidence")));
   assert.ok(events.some(e=>e.section==="stop" && e.retries===1));
@@ -245,6 +332,8 @@ test("character reminders use the first safe source mention and appear only once
   assert.equal(lines[0].annotated, "Walt Jr. visits Gus Fring (a meth distributor who owns Los Pollos Hermanos · first seen S2E11).");
   assert.equal(lines[1].annotated, "Walt (a high school chemistry teacher · first seen S1E1) shows Gus the device.");
   assert.deepEqual(lines.map(l=>l.introductions.map(c=>c.name)), [["Gus Fring"],["Walt"]]);
+  for (const line of lines) for (const person of line.introductions)
+    assert.equal(line.text.slice(person.offset, person.offset+person.name.length),person.name);
   const jr = identify(input, {name:"Walt Jr.", aliases:["Walter Jr."], description:"Walt's son", episode:"S1E1"});
   assert.equal(jr?.name, "Walter Jr.");
   assert.equal(jr?.first, "S1E1");
@@ -274,6 +363,10 @@ test("the cast pass drops unverified descriptions without a retry", async () => 
   });
   assert.equal(attempts,1);
   assert.deepEqual(guide.missing,["Hank"]);
+  const hidden = annotate([{episode:"S1E1",text:"Hank visits."}],guide.namesOnly!);
+  assert.equal(hidden.lines[0].introductions[0].description,"");
+  assert.equal(hidden.lines[0].annotated,"Hank visits.");
+  assert.doesNotMatch(JSON.stringify(hidden),/hotel/);
   assert.deepEqual(annotate(plot,guide.characters).others,
     [{name:"Ted",description:"Skyler's former boss",first:"S2E7"}]);
 });

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { episodeId, findShow, maze, recapPath, sizes, type Choice, type Recap, type Size } from "@/lib/catalog";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { episodeId, findShow, maze, recapPath, sizes, type Choice, type Recap, type Reminder, type StoryLine, type Size } from "@/lib/catalog";
 import { Icon } from "../../../ui";
 
 function Report({choice}: {choice: Choice}) {
@@ -33,55 +33,107 @@ function Report({choice}: {choice: Choice}) {
   </>;
 }
 
-function Reminders({people}: {people: Recap["others"]}) {
-  if (!people?.length) return null;
-  return <dl className="reminders">{people.map(c => <div key={c.name}>
-    <dt>{c.name}</dt>{" "}<dd>{c.description} <small>First seen {c.first}</small></dd>
-  </div>)}</dl>;
+function Character({person}: {person: Reminder}) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const [tip, setTip] = useState<{left:number; top:number; above:boolean} | null>(null);
+  function show() {
+    const rect = button.current!.getBoundingClientRect();
+    const width = Math.min(252, window.innerWidth - 32);
+    const left = Math.max(16, Math.min(rect.left + (rect.width - width) / 2, window.innerWidth - width - 16));
+    const above = rect.top > window.innerHeight - rect.bottom;
+    setTip({left, top: above ? rect.top - 8 : rect.bottom + 8, above});
+  }
+  useEffect(() => {
+    if (!tip) return;
+    const close = () => setTip(null);
+    function outside(e: PointerEvent) { if (!button.current?.contains(e.target as Node)) close(); }
+    function escape(e: KeyboardEvent) { if (e.key === "Escape") close(); }
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    window.addEventListener("scroll", close);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("scroll", close);
+      window.removeEventListener("resize", close);
+    };
+  }, [tip]);
+  return <>
+    <button ref={button} className="character" aria-expanded={!!tip} aria-describedby={tip ? id : undefined}
+      onPointerEnter={e => { if (e.pointerType === "mouse") show(); }}
+      onPointerLeave={e => { if (e.pointerType === "mouse") setTip(null); }}
+      onFocus={e => { if (e.currentTarget.matches(":focus-visible")) show(); }}
+      onBlur={() => setTip(null)} onClick={() => tip ? setTip(null) : show()}>
+      <strong>{person.name}</strong>
+    </button>
+    {tip && <span id={id} role="tooltip" className="character-tip"
+      style={{left: tip.left, top: tip.top, transform: tip.above ? "translateY(-100%)" : undefined}}>
+      {person.description}<small>First mentioned {person.first}</small>
+    </span>}
+  </>;
 }
 
-function SeasonGroups({ lines, stop }: { lines: Recap["lines"]; stop: string }) {
-  const groups = new Map<number, Recap["lines"]>();
-  for (const line of lines) {
-    const season = Number(line.tag.slice(1, line.tag.indexOf("E")));
-    if (!groups.has(season)) groups.set(season, []);
-    groups.get(season)!.push(line);
-  }
-  // The final stop point is written as a standalone highlight and checked
-  // with the rest. Display it exactly once, with its original episode tag.
-  const highlight = lines.filter(line => line.tag === stop).at(-1);
-  return <article aria-label="Recap">
-    {Array.from(groups, ([season, points]) =>
-      <section key={season} className="recap-season" aria-labelledby={"season-" + season}>
-        <h2 id={"season-" + season}>Season {season}</h2>
-        {points.map((line, i) =>
-          <div key={i} className={line === highlight ? "left-off" : "recap-point"}>
-            {line === highlight && <h3><Icon name="bookmark" size={19}/>Where you left off</h3>}
-            <p><span>{line.tag}</span>{line.text}</p>
-            <Reminders people={line.introductions}/>
-          </div>)}
-      </section>)}
-    {!highlight && <div className="left-off">
-      <h3>Where you left off</h3>
-      <p><span>{stop}</span>No verified summary was available for this episode.</p>
-    </div>}
-  </article>;
+// Render slices of the checked sentence, preserving punctuation and possessives.
+function Prose({lines}: {lines: StoryLine[]}) {
+  return lines.map(({text, introductions}, i) => {
+    let from = 0;
+    const parts = [];
+    for (const person of introductions ?? []) {
+      parts.push(text.slice(from, person.offset), person.description ?
+        <Character key={person.offset} person={person}/> : <strong key={person.offset}>{person.name}</strong>);
+      from = person.offset + person.name.length;
+    }
+    return <span key={i}>{i > 0 && " "}{parts}{text.slice(from)}</span>;
+  });
 }
 
 function RecapBody({choice, recap}: {choice: Choice; recap: Recap}) {
+  const {premise, lines, others, credits} = recap;
+  const all = premise ? [premise, ...lines] : lines;
+  const highlight = lines.filter(line => line.tag === episodeId(choice)).at(-1);
+  const groups = new Map<string, StoryLine[]>();
+  for (const line of lines) {
+    if (line === highlight) continue;
+    const season = line.tag.slice(1, line.tag.indexOf("E"));
+    if (!groups.has(season)) groups.set(season, []);
+    groups.get(season)!.push(line);
+  }
   return <>
-    <SeasonGroups lines={recap.lines} stop={episodeId(choice)}/>
-    {!!recap.others?.length && <section className="cast">
-      <h2>Also in the story</h2>
-      <Reminders people={recap.others}/>
-    </section>}
+    <article aria-label="Recap" className="story">
+      {choice.length === "short" ? <p><Prose lines={all.filter(line => line !== highlight)}/></p> : <>
+        {premise && <p className="premise"><Prose lines={[premise]}/></p>}
+        {Array.from(groups, ([season, points]) =>
+          <section key={season} className="recap-season">
+            <h2>Season {season}</h2>
+            <p><Prose lines={points}/></p>
+          </section>)}
+      </>}
+      <section className="left-off">
+        <h2><Icon name="bookmark" size={21}/>Where you left off</h2>
+        {highlight ? <Prose lines={[highlight]}/> : "No verified summary was available for this episode."}
+      </section>
+    </article>
     <footer className="sources">
-      <p>“First seen” uses the earliest mention in the episode summaries available through your stop.</p>
-      <p>Episode data from <a href={maze(findShow(choice.slug)!)}>TVmaze</a>. Adapted from {Array.from(new Set(recap.credits.map(c=>c.provider))).map((provider, i)=>
-        <span key={provider}>{i>0?" and ":""}<a href={recap.credits.find(c=>c.provider===provider)!.url}>
+      {!!others?.length && <details>
+        <summary>Also in the story</summary>
+        <dl className="reminders">{others.map(c => <div key={c.name}>
+          <dt>{c.name}</dt>{" "}<dd>{c.description} <small>First mentioned {c.first}</small></dd>
+        </div>)}</dl>
+      </details>}
+      <details>
+        <summary>Episode tags</summary>
+        {all.map((line,i) => <p className="tagged" key={i}><b>{line.tag}</b>{line.text}</p>)}
+      </details>
+      <details><summary>Episode sources</summary>
+        <p>First mentions refer to the earliest available episode summary that names each character.</p>
+        {credits.map(c=> <a key={c.episode} href={c.url} target="_blank" rel="noreferrer">
+          {c.episode} · {c.provider==="wikipedia"?"Wikipedia":"Fandom"} ↗</a>)}
+      </details>
+      <p>Episode data from <a href={maze(findShow(choice.slug)!)}>TVmaze</a>. Adapted from {Array.from(new Set(credits.map(c=>c.provider))).map((provider, i)=>
+        <span key={provider}>{i>0?" and ":""}<a href={credits.find(c=>c.provider===provider)!.url}>
           {provider==="wikipedia"?"Wikipedia":"Fandom"} contributors</a></span>)}. <Link href="/credits">CC BY-SA · Credits</Link></p>
-      <details><summary>Episode sources</summary>{recap.credits.map(c=>
-        <a key={c.episode} href={c.url} target="_blank" rel="noreferrer">{c.episode} · {c.provider==="wikipedia"?"Wikipedia":"Fandom"} ↗</a>)}</details>
       <Report choice={choice}/>
     </footer>
   </>;

@@ -97,30 +97,34 @@ small svg{color:var(--accent)}
 .lengths a{flex:1;text-align:center;padding:11px 0;border-radius:9px;font-size:15px;font-weight:550;color:#aaadba}
 .lengths a[aria-current]{background:var(--accent);color:#11160d;font-weight:650}
 .lengths a:hover:not([aria-current]){background:#252831;color:white}
-.recap-season+.recap-season{margin-top:38px}
-.recap-season h2{display:flex;align-items:center;gap:18px;margin-bottom:22px;font-size:22px}
+.read{max-width:680px}
+.story{font-size:18px;line-height:1.6;color:#dedfe6;letter-spacing:-.009em;overflow-wrap:anywhere}
+.story .premise{font-size:1.1em;color:var(--ink);font-weight:500;text-wrap:pretty}
+.recap-season{margin-top:30px}
+.recap-season h2{display:flex;align-items:center;gap:16px;margin-bottom:10px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
 .recap-season h2:after{content:"";height:1px;flex:1;background:var(--line)}
-.left-off{padding:22px 24px 24px;border:1px solid #c5fb7240;border-radius:14px;background:#c5fb720a}
-.left-off h3{display:flex;align-items:center;gap:9px;font-size:18px;color:var(--accent);margin-bottom:14px}
-.left-off p{margin:0;color:var(--ink)}
-.cast{margin-top:32px}
-.cast h2{font-size:20px;margin-bottom:12px}
-.recap-point{margin-bottom:24px}
-.recap-point p{margin:0}
-.reminders{display:grid;gap:6px;margin:10px 0 0;font-size:15px;line-height:1.55}
-article .reminders{margin-left:80px;padding-left:14px;border-left:2px solid var(--line)}
-.reminders dt,.reminders dd{display:inline;margin:0}
-.reminders dt{font-weight:600}
-.reminders dd{color:var(--muted)}
-.reminders small{white-space:nowrap;margin-left:5px;font-size:12px}
-.cast .reminders>div{padding:8px 0;border-top:1px solid var(--line)}
-@media(max-width:640px){article .reminders{margin-left:0;font-size:14px}}
-article p{font-size:18px;line-height:1.75;display:grid;grid-template-columns:64px 1fr;align-items:start;gap:16px;color:#e4e5eb;letter-spacing:-.009em;margin-bottom:24px}
-article p span{font:600 13px/1.5 ui-monospace,Consolas,monospace;text-align:center;letter-spacing:.015em;color:var(--accent);background:#c5fb7212;border:1px solid #c5fb721d;border-radius:7px;padding:4px 3px;margin-top:2px}
-.sources{border-top:1px solid var(--line);margin-top:36px;padding-top:23px;color:var(--muted);font-size:14px;line-height:1.65}
+.character{color:var(--ink);letter-spacing:inherit;line-height:inherit;text-decoration:underline dotted #c5fb7280;text-underline-offset:4px;text-align:left}
+.character[aria-expanded=true]{color:var(--accent)}
+.character-tip{position:fixed;z-index:10;width:min(252px,100vw - 32px);background:#22252c;border:1px solid #444951;border-radius:11px;padding:12px 15px;box-shadow:0 6px 28px #0008;font-size:15px;line-height:1.45;font-weight:450;letter-spacing:normal;color:var(--ink);pointer-events:none}
+.character-tip small{display:block;margin-top:5px;color:var(--accent)}
+.left-off{margin-top:32px;padding:23px 26px 25px;border:1px solid #c5fb7240;border-left:4px solid var(--accent);border-radius:14px;background:linear-gradient(115deg,#c5fb7218,#c5fb7208);color:var(--ink);font-weight:500}
+.left-off h2{display:flex;align-items:center;gap:10px;font-size:20px;letter-spacing:-.025em;color:var(--accent);margin-bottom:10px}
+.sources{border-top:1px solid var(--line);margin-top:30px;color:var(--muted);font-size:14px;line-height:1.65}
 .sources a,.credits a:not(.back){text-decoration:underline;text-decoration-color:#656871;text-underline-offset:3px}
-.sources details{margin-top:10px}
-.sources details a{display:block;width:fit-content;margin-top:6px}
+.sources details{border-bottom:1px solid var(--line)}
+.sources summary{display:flex;justify-content:space-between;align-items:center;list-style:none;padding:13px 0;font-size:16px;font-weight:550;color:var(--ink)}
+.sources summary::-webkit-details-marker{display:none}
+.sources summary:after{content:"+";color:var(--accent);font-size:19px}
+.sources details[open]{padding-bottom:16px}
+.sources details[open] summary:after{content:"−"}
+.sources details a{display:block;width:fit-content;padding:5px 0}
+.sources>p{margin-top:22px}
+.tagged{display:grid;grid-template-columns:54px 1fr;gap:10px;margin-bottom:10px}
+.tagged b{color:var(--accent);font-family:ui-monospace,monospace}
+.reminders{display:grid;gap:12px;margin:0;font-size:15px;line-height:1.55}
+.reminders dt,.reminders dd{display:inline;margin:0}
+.reminders dt{font-weight:600;color:var(--ink)}
+.reminders small{display:inline-block;white-space:nowrap;margin:0 0 0 5px;font-size:12px}
 .report,.thanks{font-weight:550;gap:8px;margin-top:24px}
 .report{color:#d4d6df}
 .loading{justify-content:center;flex-direction:column;font-weight:600;gap:9px}
@@ -166,10 +170,8 @@ dialog::backdrop{background:#040508bb;backdrop-filter:blur(6px)}
   .selects select{padding-left:10px;font-size:14px}
   .recap-head{gap:17px}.recap-head .poster{width:76px}
   .recap-head div>p:last-child{font-size:14px}.lengths{margin:26px 0}.lengths a{font-size:14px}
-  article p{font-size:16px;line-height:1.7;grid-template-columns:50px 1fr;gap:12px}
-  article p span{font-size:11px}.modal{padding:24px}
-  .recap-season h2{font-size:20px;margin-bottom:18px}
-  .left-off{padding:17px 15px}.left-off h3{font-size:17px}
+  .story{font-size:17px}.modal{padding:24px}
+  .left-off{padding:17px 18px}.left-off h2{font-size:18px}
 }
 @media(max-width:380px){
   nav{gap:13px;font-size:12px}.brand{font-size:20px}.art{width:39%}

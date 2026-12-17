@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { check, client, covered, generate, model, ordered, repairSeason, review, seasonMinimum, seasonOf, sonnet,
-  type Ask, type Call, type Model, type Point, type Review, type Verdict } from "./engine";
+import { check, client, compose, covered, coveragePlan, generate, model, ordered, repairSeason, review, seasonMinimum, seasonOf, sonnet,
+  repairPremise, type Ask, type Call, type Model, type Point, type Review, type Verdict } from "./engine";
 import { showFile, tag, type Input, type Stop } from "./sources";
 import { annotate, introduce } from "./characters";
 
 export const models = [model, sonnet] as const;
-export const version = "jobs-v1";
+export const version = "story-v2";
 export const slug = (stop: Stop) => [showFile(stop.show), tag(stop), stop.length].join("-");
 type Stage = "draft" | "repair" | "characters" | Model | `repair-${Model}`;
 export type Diagnostic = { section: string; retries: number; reason: string; episode?: string; point?: number };
@@ -24,17 +24,20 @@ function rejected(section: string, retries: number, rows: Review, log: LogEvent)
 
 export function safeReason(error: unknown) {
   const message = error instanceof Error ? error.message : "";
+  if (/^Anthropic reached the (?:generate|check|cast) token limit\.$/.test(message)) return message;
   return /^(Anthropic (?:generate|check|cast) returned HTTP \d+\.|Anthropic request failed or timed out\.|Anthropic did not finish the (?:generate|check|cast) response\.|Invalid structured (?:generate|check|cast) response\.|Missing checker verdicts\.|Missing cast response\.|Time budget exhausted)$/.test(message)
     ? message : "section failed";
 }
 export type Log = Call & { purpose: Stage };
 export type Outcome = {
+  openings?: Review;
+  repairedOpenings?: Review;
   verdicts: Verdict[]; initial: Review; repairVerdicts?: Verdict[]; repairReview?: Review; recap?: string[];
   seasonRepairs?: Record<number, Review>;
   guide?: Awaited<ReturnType<typeof introduce>>;
 };
 export type RecordV2 = Omit<Input, "laterNames"> & {
-  fingerprint: string; calls: Log[]; draft?: Point[]; repair?: Point[];
+  fingerprint: string; calls: Log[]; draft?: Point[]; premises?: Point[]; repair?: Point[];
   results: Partial<Record<Model, Outcome>>;
 };
 export async function save(path: string, value: unknown) {
@@ -57,34 +60,49 @@ export function verifiedRows(input: Input, result: Outcome) {
     ...Object.values(result.seasonRepairs ?? {}).flat()]);
 }
 
+// Prose is finished before verification. Only spacing and presentation may
+// change afterwards. A premise is never counted toward the plot minimum.
+export function storyPoints(input: Input, result: Outcome) {
+  const plot = verifiedRows(input,result);
+  const opening = [...(result.openings ?? []), ...(result.repairedOpenings ?? [])]
+    .find(p => p.kept && !plot.some(row => row.text === p.text));
+  const points = opening ? [opening,...plot] : plot;
+  return { hasPremise: !!opening, points: points.map(({episode,text}) => ({episode,text})) };
+}
+
 // Both checkers receive one shared draft and, if needed, the same one-shot stop repair.
 // The stop-only prompt cannot reuse claims or episode tags from earlier episodes.
 export async function evaluatePlot(input: Input, run: RecordV2, checker: Model,
   ask: (stage: Stage) => Ask, persist: () => Promise<void>, log: LogEvent = () => {}) {
   if (!run.draft) {
-    run.draft = await generate(input, ask("draft"));
+    const story = await compose(input, ask("draft"));
+    run.draft = story.points;
+    run.premises = story.premises;
     await persist();
   }
   let result = run.results[checker];
   if (!result) {
-    const verdicts = await check(input, run.draft, ask(checker));
-    result = { verdicts, initial: review(input, run.draft, verdicts) };
+    const points = [...run.draft,...(run.premises ?? [])];
+    const verdicts = await check(input, points, ask(checker));
+    const reviewed = review(input, points, verdicts);
+    result = { verdicts, initial: reviewed.slice(0,run.draft.length), openings: reviewed.slice(run.draft.length) };
+    rejected("premise",0,result.openings ?? [],log);
     rejected("plot",0,result.initial,log);
     run.results[checker] = result;
     await persist();
   }
   const seasons = new Set(input.sources.map(s => seasonOf(s.episode)));
+  const { anchors } = coveragePlan(input);
   for (const season of seasons) {
     if (season === input.stop.season || result.seasonRepairs?.[season]) continue;
     const kept = result.initial.filter(p => p.kept && seasonOf(p.episode) === season)
       .map(({ episode, text }) => ({ episode, text }));
-    const needed = seasonMinimum(input, season) - kept.length;
+    const anchor = anchors.find(a => a.season === season);
+    const missing = anchor ? [...new Set([anchor.setup,anchor.finale])]
+      .filter(tag => !kept.some(p=>p.episode === tag)) : [];
+    const needed = Math.max(missing.length, seasonMinimum(input, season) - kept.length);
     if (needed <= 0) continue;
     const section = "season-" + season;
-    if (kept.length && verifiedRows(input,result).length >= 3) {
-      log({section,retries:0,reason:"kept one verified season line"});
-      continue;
-    }
     const sources = input.sources.filter(s => seasonOf(s.episode) === season && s.passages.length);
     const source = sources.at(-1);
     if (!source) continue;
@@ -95,7 +113,7 @@ export async function evaluatePlot(input: Input, run: RecordV2, checker: Model,
       const short = input.stop.length === "short";
       const one = { ...input, stop: { ...input.stop, season, episode }, sources: short ? [source] : sources };
       const proposed = short ? await generate(one, ask("repair"), true) :
-        await repairSeason(one, ask("repair"), needed, kept);
+        await repairSeason(one, ask("repair"), needed, kept, missing);
       const points = proposed.filter((p, i) => one.sources.some(s => s.episode === p.episode) &&
         ![...kept, ...proposed.slice(0, i)].some(prev => prev.text === p.text)).slice(0, needed);
       const verdicts = points.length ? await check(one, points, ask(`repair-${checker}`)) : [];
@@ -140,9 +158,23 @@ export async function evaluatePlot(input: Input, run: RecordV2, checker: Model,
 
 export async function evaluate(input: Input, run: RecordV2, checker: Model,
   ask: (stage: Stage) => Ask, persist: () => Promise<void>, log: LogEvent = () => {}) {
-  const { result, complete, rows } = await evaluatePlot(input, run, checker, ask, persist,log);
+  const { result, complete } = await evaluatePlot(input, run, checker, ask, persist,log);
   if (!complete) return result;
-  const points = rows.map(({ episode, text }) => ({episode, text}));
+  if (run.premises?.length && !storyPoints(input,result).hasPremise && !result.repairedOpenings) {
+    log({section:"premise",retries:1,reason:"no distinct verified premise"});
+    try {
+      const pilot = { ...input, sources: input.sources.slice(0,1) };
+      const options = await repairPremise(pilot,ask("repair"));
+      const verdicts = options.length ? await check(pilot,options,ask(`repair-${checker}`)) : [];
+      result.repairedOpenings = review(pilot,options,verdicts);
+      rejected("premise",1,result.repairedOpenings,log);
+    } catch (err) {
+      result.repairedOpenings = [];
+      log({section:"premise",retries:1,reason:safeReason(err)});
+    }
+    await persist();
+  }
+  const {points} = storyPoints(input,result);
   if (!result.guide) {
     try {
       result.guide = await introduce(input, points, ask("characters"));

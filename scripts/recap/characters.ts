@@ -3,7 +3,7 @@ import { hints, names, tag, type Input } from "./sources";
 
 type Candidate = { name: string; aliases: string[]; description: string; episode: string };
 export type Character = Candidate & { first: string };
-export type Guide = { characters: Character[]; reviews: Review[]; missing: string[] };
+export type Guide = { characters: Character[]; reviews: Review[]; missing: string[]; namesOnly?: Character[] };
 
 function pattern(names: string[]) {
   const terms = [...new Set(names)].sort((a,b) => b.length - a.length)
@@ -63,23 +63,36 @@ export async function introduce(input: Input, plot: Point[], ask: Ask): Promise<
     "relationship or distinctive role at introduction. Avoid plot spoilers, later revelations, or endings. " +
     "When no job or relationship is given, identify them by a specific action, e.g. 'the witness who called for help'. " +
     "Use the earliest clear evidence. Set episode to the ONE episode (e.g. S1E3) supporting the whole identification " +
-    "and containing that exact name. Do not guess.",
+    "and containing that exact name. Do not guess. For characters named in the recap only, give an alternate " +
+    "description and alternateEpisode in the same response. Use a simple explicit action from a source sentence " +
+    "where the person is the named subject, e.g. 'the person who calls the police'. No inferred roles. " +
+    "Leave both alternate fields empty for people absent from the recap. " +
+    "Prioritize the verified plot's named characters, then major participants in the focus episodes. " +
+    "Do not inventory characters from older passages unless named in the recap or focus episodes.",
     { through: tag(input.stop), focus, plot,
       passages: input.sources.flatMap(s => s.passages), candidates: list });
-  const draft: Candidate[] = response.characters;
+  const draft: (Candidate & {alternate?: string; alternateEpisode?: string})[] = response.characters;
   if (!Array.isArray(draft)) throw new Error("Missing cast response");
   for (const word of response.nonPeople) required.delete(word);
   for (const c of draft) required.add(c.name);
-  const candidates = draft.map(c => identify(input,c)).filter((c): c is Character => !!c);
+  // Verify both options in the same pass. Never retry a rejected description.
+  const options = draft.flatMap(c => c.alternate && c.alternateEpisode
+    ? [c, {...c, episode:c.alternateEpisode, description:c.alternate}] : [c]);
+  const candidates = options.map(c => identify(input,c)).filter((c): c is Character => !!c);
   const claims = candidates.map(c => ({ episode: c.episode, text: c.name + " is " + c.description + "." }));
   const results = review(input, claims, claims.length ? await check(input, claims, ask) : []);
   results.forEach((row,i) => {
     const c = candidates[i];
-    if (row.kept && !characters.some(other => other.name === c.name || other.aliases.includes(c.name)))
+    if (row.kept && !characters.some(other => other.name === c.name || other.aliases.includes(c.name) || c.aliases.includes(other.name)))
       characters.push(c);
   });
   const missing = [...required].filter(name => !characters.some(c => tokens(c).includes(name)));
-  return { characters, reviews: [results], missing };
+  // A rejected role must not erase the first mention from an already
+  // verified sentence. Keep spelling only, never the rejected description.
+  const known = new Set(characters.flatMap(c => [c.name,...c.aliases]));
+  const namesOnly = candidates.filter(c => ![c.name,...c.aliases].some(n=>known.has(n)))
+    .map(c=>({...c,description:""}));
+  return { characters, reviews: [results], missing, namesOnly };
 }
 
 export function annotate(plot: Point[], cast: Character[]) {
@@ -90,16 +103,17 @@ export function annotate(plot: Point[], cast: Character[]) {
   const seen = new Set<Character>();
   const reminder = (c: Character, name = c.name) => ({ name, description:c.description, first:c.first });
   const lines = plot.map(({episode, text}) => {
-    const introductions: ReturnType<typeof reminder>[] = [];
-    const annotated = cast.length ? text.replace(re, name => {
+    const introductions: (ReturnType<typeof reminder> & {offset:number})[] = [];
+    const annotated = cast.length ? text.replace(re, (name, offset: number) => {
       const c = byName.get(name)!;
       if (seen.has(c)) return name;
       seen.add(c);
-      introductions.push(reminder(c, name));
+      introductions.push({...reminder(c, name),offset});
+      if (!c.description) return name;
       return name + " (" + c.description + " · first seen " + c.first + ")";
     }) : text;
     return {tag: episode, text, annotated, introductions};
   });
-  const others = cast.filter(c => !seen.has(c)).map(c => reminder(c));
+  const others = cast.filter(c => c.description && !seen.has(c)).map(c => reminder(c));
   return { lines, others };
 }
