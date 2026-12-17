@@ -3,7 +3,7 @@ import { database, transaction } from "./database";
 import type { Audit } from "../../scripts/audit/collect";
 import { client, defaultChecker, type Ask } from "../../scripts/recap/engine";
 import { fresh, safeReason, type Diagnostic, type Log } from "../../scripts/recap/pipeline";
-import { publishStory, rescueShort } from "../../scripts/recap/story";
+import { checkSelection, publishStory, rescueShort } from "../../scripts/recap/story";
 import { prepare } from "../../scripts/recap/sources";
 import { cacheKey, type Choice } from "./catalog";
 import { compactDocument, recapDocument, type Verified } from "./recap-service";
@@ -33,10 +33,12 @@ export async function runJob(id: string, q: Choice) {
     if (!rows.length) throw new Error("Missing audit");
     failure = "internal";
     const requested = prepare(rows[0].audit, { ...q, show: q.slug });
+    let existing:ReturnType<typeof recapDocument>|undefined;
     if (q.length==="short") {
       const standard=await db.query("select document from lasttime.recaps where cache_key=$1",
         [cacheKey({...q,length:"standard"})]);
-      const compact=compactDocument(q,requested,standard.rows[0]?.document);
+      existing=standard.rows[0]?.document;
+      const compact=compactDocument(q,requested,existing);
       if(compact) {
         await transaction(db=>finish(db,id,0,compact));
         return;
@@ -44,7 +46,7 @@ export async function runJob(id: string, q: Choice) {
     }
     // For a cold late stop, write and verify one Standard story, then
     // serve its compact edit. Never pay for a rejected short draft first.
-    const target:Choice=q.length==="short" && q.season>=3 ? {...q,length:"standard"} : q;
+    const target:Choice=q.length==="short" && !existing && q.season>=3 ? {...q,length:"standard"} : q;
     const input=target===q ? requested : {...requested,stop:{...requested.stop,length:target.length}};
     const run = fresh(input);
     const key = process.env.ANTHROPIC_API_KEY ?? "";
@@ -73,6 +75,18 @@ export async function runJob(id: string, q: Choice) {
         throw error;
       }
     };
+    // A saved Standard whose compact edit failed is still usable. Check a
+    // different selection once on demand, without paying for another draft.
+    if(existing?.verified && q.length==="short"){
+      const compact=await checkSelection(requested,existing.verified.points,ask,defaultChecker);
+      failure="verification";
+      const doc=compact && compactDocument(q,requested,{...existing,verified:{...existing.verified,compact}});
+      if(!doc) throw new Error("Incomplete recap");
+      failure="database";
+      const checked={...doc,calls:run.calls,usd};
+      await transaction(db=>finish(db,id,usd,checked));
+      return;
+    }
     await publishStory(input,run,defaultChecker,ask,log,async episode=>{
       if(target.length!=="standard") return;
       const key=cacheKey({...target,length:"detailed"});

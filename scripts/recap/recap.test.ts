@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, unlinkSync, rmdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixtures } from "./fixtures";
 import type { Probe } from "./probes";
@@ -9,10 +10,11 @@ import { check, coveragePlan, defaultChecker, cost, generate, render, review, se
 import { loadShow, names, prepare, tag, type Input } from "./sources";
 import { completeStory, evaluate, evaluatePlot, fresh, storyPoints, verifyStory } from "./pipeline";
 import { annotate, explicitJobs, identify, introduce, inventory } from "./characters";
+import { BudgetStop, Ledger, maximum } from "./budget";
 import { suite } from "./suite";
 import { compactDocument, presentSaved, recapDocument, storyContent } from "../../src/lib/recap-service";
 import { recapVersion } from "../../src/lib/recap-version";
-import { groundPoint, publishStory, relationships, rescueShort, selectBeats } from "./story";
+import { shortSelection, keepsTurns, pivotalDeaths, groundPoint, publishStory, relationships, rescueShort, selectBeats } from "./story";
 import { storyRequest } from "./engine";
 import { isRole } from "./characters";
 
@@ -77,7 +79,7 @@ test("short publishes only checked story and roles in two calls, with the partne
     const {points}=payload as {points:{id:number;episode:string;text:string}[]};
     return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],
       issue:/unverified|school teacher/.test(p.text) ? "unsupported" : "supported"})),
-      coherent:true,safe:true,ending:true};
+      coherent:true,safe:true,ending:true,turnsComplete:true};
   };
   await publishStory(input,run,sonnet,()=>ask,()=>{});
   const {recap}=recapDocument(q,input,run);
@@ -173,7 +175,7 @@ test("a late short can reuse a matching Standard without a sentence per old seas
   const q={slug:"breaking-bad",season:4,episode:10,length:"short" as const};
   const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
   const points=["S1E1","S1E1","S4E9","S4E10"].map((episode,i)=>({episode,text:["Walt teaches.","Walt and Jesse team up.","Jesse fights Walt.","Jesse helps Mike escape."][i]}));
-  const standard={...q,length:"standard" as const,version:recapVersion,verified:{points,characters:[]}};
+  const standard={...q,length:"standard" as const,version:recapVersion,verified:{points,compact:points,characters:[]}};
   const compact=compactDocument(q,input,standard);
   assert.equal(compact?.recap.lines.at(-1)?.tag,"S4E10");
   assert.equal(compact?.usd,0);
@@ -192,7 +194,7 @@ test("a missing late short ending can be checked without a second draft",async()
     assert.doesNotMatch(JSON.stringify(payload),/S4E11|S5E1/);
     const {points}=payload as {points:{episode:string;id:number}[]};
     return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],issue:"supported"})),
-      coherent:true,safe:true,ending:true};
+      coherent:true,safe:true,ending:true,turnsComplete:true};
   },()=>{});
   assert.deepEqual(calls,["check"]);
   assert.equal(recapDocument(q,input,run).recap.lines.at(-1)?.tag,"S4E10");
@@ -233,8 +235,13 @@ test("short first mentions restore Mike from in-range evidence and connect the l
     {episode:"S5E7",text:"Walt meets Mike."},
     {episode:"S5E8",text:"Skyler returns."},
     {episode:"S5E8",text:"Walt talks about Mike."}];
-  const result=compactDocument(q,input,{...q,length:"standard",version:recapVersion,verified:{points,characters:[]}});
-  assert.match(result!.recap.lines[1].text,/Later, Walt meets Mike \(a private investigator\)/);
+  const compact=[points[0],points[1],{episode:"S4E13",text:"An explosion kills Gus."},
+    {...points[2],text:"Later, Walt meets Mike."},points[4]];
+  const characters=[{name:"Mike",aliases:[],first:"S2E13",description:"Walt's former associate",episode:"S5E7"}];
+  const result=compactDocument(q,input,{...q,length:"standard",version:recapVersion,verified:{points,compact,characters}});
+  assert.equal(compactDocument(q,input,{...q,length:"standard",version:recapVersion,
+    verified:{points,compact:compact.filter(p=>p.episode!=="S4E13"),characters}}),undefined);
+  assert.match(result!.recap.lines[2].text,/Later, Walt meets Mike \(Walt's former associate\)/);
   assert.equal(result!.recap.lines.flatMap(l=>l.introductions).filter(c=>c.name==="Mike").length,1);
   const earlier=prepare(data,{...q,season:2,episode:12,show:q.slug});
   assert.equal(explicitJobs(earlier,points,[]).some(c=>c.name==="Mike"),false);
@@ -286,6 +293,8 @@ test("saved and fresh introductions keep only the role and compact bridges omit 
   const characters=[{name:"Gale",aliases:[],episode:"S1E1",first:"S1E1",description:"lab assistant replaced Walt's team"}];
   const short=presentSaved({points,characters},true);
   assert.equal(short.lines[1].text,"Later, Walt confronts Jesse.");
+  const withDeath=points.map((p,i)=>i===2 ? {...p,text:"Later, Walt confronts Jesse, and he kills Gus."} : p);
+  assert.equal(presentSaved({points:withDeath,characters},true).lines[1].text,withDeath[2].text);
   assert.equal(short.lines[2].text,"Jesse visits Gale (lab assistant).");
   assert.equal(presentSaved({points,characters}).lines[1].text,points[2].text);
 });
@@ -780,5 +789,96 @@ test("the default live checker rejects all seven planted errors and accepts thei
     assert.ok(trial.caught && trial.controlAccepted, fixture.issue);
     const bad = trial.verdicts.find(v => v.id === i % 2);
     assert.ok(bad && "claims" in bad && bad.claims.some(c => !c.supported), fixture.issue);
+  }
+});
+
+test("cast list includes introduced Jane and only one-line, nonempty roles at the stop",async()=>{
+  const audit=await loadShow(root,"Breaking Bad");
+  const points=[{episode:"S4E10",text:"Jane and Mike."}];
+  for(const [season,episode,expected] of [[2,13,"a private investigator"],[4,10,"Gus's associate"]] as const){
+    const input=prepare(audit,{show:"Breaking Bad",season,episode,length:"standard"});
+    const characters=relationships(input,points).cast;
+    const {others}=presentSaved({points,characters});
+    assert.equal(others.find(c=>c.name==="Mike")?.description,expected);
+    assert.match(others.find(c=>c.name==="Jane")!.description,/Jesse/);
+    for(const person of others) assert.match(person.description,/^[^\r\n]*\S[^\r\n]*$/);
+  }
+});
+
+test("a verified edit must retain the pivotal death between Gale and Hank, only after the explosion",async()=>{
+  const audit=await loadShow(root,"Breaking Bad");
+  const earlier=prepare(audit,{show:"Breaking Bad",season:4,episode:10,length:"short"});
+  assert.deepEqual(pivotalDeaths(earlier),[]);
+  const input=prepare(audit,{show:"Breaking Bad",season:5,episode:8,length:"short"});
+  const plot=[{episode:"S3E13",text:"Jesse shoots Gale."},{episode:"S5E8",text:"Hank realizes Walt is Heisenberg."}];
+  assert.ok(!keepsTurns(input,plot));
+  assert.ok(!keepsTurns(input,[{episode:"S4E13",text:"Walt attempts to kill Gus."}]));
+  const selected=shortSelection(input,{episode:"S1E1",text:"Walt teaches."},[
+    {episode:"S1E1",text:"Walt and Jesse cook meth."},...plot]);
+  assert.deepEqual(selected.map(p=>p.episode),["S1E1","S3E13","S4E13","S5E8"]);
+  assert.match(selected[2].text,/kills Gus/);
+  assert.ok(keepsTurns(input,[plot[0],{episode:"S4E13",text:"The explosion kills Gus."},plot[1]]));
+});
+
+test("combined review can veto the short edit without discarding a supported Standard",async()=>{
+  const q={slug:"breaking-bad",season:2,episode:2,length:"standard" as const};
+  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
+  for(const turnsComplete of [false,true]) {
+    const run=fresh(input);
+    const ask:Ask=async(stage,system,payload)=>{
+      assert.doesNotMatch(JSON.stringify(payload),/S2E3|S4E13/);
+      if(stage==="generate") return {premise:"",alternative:"",compact:[
+        {episode:"S1E1",text:"Walt and Jesse team up."},
+        {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
+        {episode:"S2E2",text:"Walt and Jesse run into the desert."}],points:[
+        {episode:"S1E7",text:"Walt and Jesse steal methylamine."},
+        {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
+        {episode:"S2E2",text:"Walt and Jesse run into the desert."}],cast:[]};
+      if(stage==="cast") return {roles:[]};
+      assert.match(system,/deaths, betrayals and identity reveals/);
+      const {points}=payload as {points:{id:number;episode:string}[]};
+      return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],issue:"supported"})),
+        coherent:true,safe:true,ending:true,turnsComplete};
+    };
+    await publishStory(input,run,sonnet,()=>ask,()=>{});
+    const saved=recapDocument(q,input,run);
+    const short=compactDocument({...q,length:"short"},{...input,stop:{...input.stop,length:"short"}},saved);
+    assert.equal(!!short,turnsComplete);
+    if(short) assert.equal(short.usd,0);
+  }
+});
+
+test("budget reserves full concurrent calls before payment and counts failed attempts",()=>{
+  const ledger=new Ledger();
+  const first=ledger.start("one","test");
+  const settle=ledger.reserve(first,1_950_000_000);
+  const next=ledger.start("two","test");
+  const bound=maximum(sonnet,{max_tokens:4600});
+  assert.throws(()=>ledger.reserve(next,bound),BudgetStop);
+  settle(1.92);
+  ledger.finish(first,"failed",1);
+  const second=ledger.reserve(next,bound);
+  assert.throws(()=>ledger.reserve(next,bound),BudgetStop);
+  second(0.04);
+  assert.equal(ledger.total,1_960_000_000);
+  assert.equal(ledger.held,0);
+  assert.throws(()=>ledger.reserve(next,bound),BudgetStop);
+});
+
+test("resuming preserves paid costs and outstanding reservations across a restart",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"lasttime-budget-"));
+  const path=join(dir,"budget.json");
+  try {
+    const ledger=new Ledger(path);
+    const row=ledger.start("sample","test");
+    ledger.reserve(row,1_000_000_000)(0.89);
+    ledger.reserve(row,1_100_000_000);
+    const restarted=new Ledger(path);
+    assert.equal(restarted.total,890_000_000);
+    assert.equal(restarted.held,1_100_000_000);
+    assert.throws(()=>restarted.reserve(restarted.entries[0],10_000_001),BudgetStop);
+  } finally {
+    unlinkSync(path);
+    rmdirSync(dir);
   }
 });

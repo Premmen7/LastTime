@@ -22,7 +22,7 @@ function occurrences(input: Input, name: string) {
 // underlying relationship is supported. The checker also reviews fluency.
 function clearRole(description: string, forms: string[]) {
   const words = description.trim().split(/\s+/);
-  if (words.length < 2 || words.length > 12 || /\b(?:unknown|unnamed|character named|person named|someone|not covered)\b/i.test(description) ||
+  if (/[\r\n]/.test(description) || words.length < 2 || words.length > 12 || /\b(?:unknown|unnamed|character named|person named|someone|not covered)\b/i.test(description) ||
       /\b(?:in|during|for) [a-z]+ (?:attempt|incident|situation|event)$/u.test(description) ||
       /\b(\w+)\s+\1\b|\b(?:of|to|the|a|an|in|with|and|who|for|by)$|[{}<>]/i.test(description)) return false;
   const role = description.trim().replace(/^(?:a|an|the)\s+/i,"").replaceAll("’","'").toLowerCase();
@@ -170,7 +170,9 @@ export function annotate(plot: Point[], cast: Character[]) {
     return {tag: episode, text, annotated, introductions};
   });
   const others = cast.filter(c => canonical.get(c)===c && c.description && !seen.has(c)).map(c => reminder(c));
-  return { lines, others };
+  const people = [...lines.flatMap(l=>l.introductions.map(({name,first,description})=>({name,first,description}))),...others]
+    .filter(c=>c.description.trim() && !/[\r\n]/.test(c.description));
+  return { lines, others, people };
 }
 
 // A literal occupational title immediately followed by a name is

@@ -31,6 +31,7 @@ export function safeReason(error: unknown) {
 }
 export type Log = Call & { purpose: Stage };
 export type Outcome = {
+  compact?: Point[];
   removed?: string[];
   openings?: Review;
   repairedOpenings?: Review;

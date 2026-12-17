@@ -1,4 +1,4 @@
-import { annotate, identify, isRole, type Character, type Guide } from "./characters";
+import { annotate, explicitJobs, identify, isRole, type Character, type Guide } from "./characters";
 import { coveragePlan, review, safePoint, seasonOf, type Ask, type Model, type Point, type Verdict } from "./engine";
 import { completeStory, storyPoints, type Diagnostic, type Log, type Outcome, type RecordV2 } from "./pipeline";
 import { names, sentences, tag, type Input } from "./sources";
@@ -6,9 +6,9 @@ import { names, sentences, tag, type Input } from "./sources";
 // The site uses this bounded path. The research pipeline still supports the
 // original paired checker experiments and their checkpoint/verdict format.
 type AskFor = (purpose:Log["purpose"])=>Ask;
-type Draft = {premise:string; alternative:string; points:Point[]; cast:Character[]};
+type Draft = {compact?:Point[];premise:string; alternative:string; points:Point[]; cast:Character[]};
 type Finding = {id:number;issue:string;claims:string[]};
-type Audit = {verdicts:Finding[];coherent:boolean;safe:boolean;ending:boolean};
+type Audit = {turnsComplete:boolean;verdicts:Finding[];coherent:boolean;safe:boolean;ending:boolean};
 const evidence = (input:Input)=>input.sources.flatMap(s=>s.passages);
 
 // Select prerequisite evidence from the filtered prefix alone. Never put
@@ -109,9 +109,26 @@ function outline(input:Input) {
   return slots;
 }
 
+// A confirmed death after a fatal explosion is a hard continuity constraint.
+// Derive both the victim and the episode from this stop's evidence only.
+export function pivotalDeaths(input:Input) {
+  return input.sources.flatMap(({episode,passages})=>passages.flatMap(p=>{
+    const victim=p.text.match(/the explosion kills ([A-Z][a-z]+)\b/)?.[1];
+    if(!victim || !passages.some(v=>v.text.includes(victim+"' death is confirmed") ||
+      v.text.includes(victim+"'s death is confirmed"))) return [];
+    return [{episode,id:p.id,victim,text:"An explosion kills "+victim+"."}];
+  }));
+}
+
+export function keepsTurns(input:Input,points:Point[]) {
+  return pivotalDeaths(input).every(({episode,victim})=>points.some(p=>
+    p.episode===episode && new RegExp("\\b(?:kills? "+victim+"|"+victim+" (?:is killed|dies|is dead)|"+victim+"['’]s? death)\\b","i").test(p.text) &&
+    !/\b(?:attempts?|tries|plans?|hopes?) to kill\b/i.test(p.text)));
+}
+
 function requirements(input:Input) {
   const {partnership,start,family,reveal,mechanism} = dependencies(input);
-  const rules = [];
+  const rules = pivotalDeaths(input).map(turn=>"Keep this pivotal death explicit in both edits using "+turn.id+": "+turn.text);
   if (partnership && start)
     rules.push("Premise: identify the teacher and diagnosis ONLY. Do not name the partner yet. " +
       "In ONE first plot sentence establish who teams up and begins working together using "+partnership.id+" and "+start.id+".");
@@ -141,6 +158,8 @@ const draftPrompt =
   "Use short causal bridges within a sentence when the episode supports them. Introduce a relationship before a death, " +
   "a conflict before retaliation and an investigator before a pursuit. Omit side characters unless their role is documented. " +
   "Include a short linking event between the setup and the conflict at the stop. Use the same names for the leads. " +
+  "Use the latest role supported through the stop, never a superseded first job. Cite the most recent direct evidence. " +
+  "If a role ended, say former or use a lasting relationship. " +
   "Cast: list every named person in the text, leads first, then a few other key participants in the final episodes. " +
   "Give each a distinctive 2–7 word occupation or relationship (noun phrase completing NAME is), never an event, " +
   "action or recap paraphrase. Cite the episode explicitly supporting that role. Include both the full spelling " +
@@ -188,6 +207,8 @@ export function relationships(input:Input,points:Point[]) {
       const c=identify(input,{episode,name,description,aliases:[]});
       if(c) cast.push(c);
     }
+    const report=text.match(/([A-Z][a-z]+) reports to ([A-Z][a-z]+) that/);
+    if(report) add(report[1],report[2]+"'s associate");
     const investigator=text.match(/(\w+), who sends (?:his|her|their) private investigator and cleaner (\w+)/);
     if(investigator) add(investigator[2],"a private investigator");
     const couple=text.match(/^(\w+) and (\w+) have begun a sexual relationship/);
@@ -204,7 +225,7 @@ export function relationships(input:Input,points:Point[]) {
     const agent=text.match(/^(\w+) does a ride-along .*his brother-in-law, DEA Agent (\w+)/);
     if(agent) add(agent[2],agent[1]+"'s DEA agent brother-in-law");
   }
-  return {cast,bridge};
+  return {cast:cast.reverse(),bridge};
 }
 
 async function write(input:Input,ask:Ask,repair:boolean) {
@@ -217,6 +238,12 @@ async function write(input:Input,ask:Ask,repair:boolean) {
       "Use each setup and finale listed in anchors and the current season opening. Cover the key middle turn in each " +
       "completed season and prioritize the most recent four episodes. Aim for "+plan.target+" plot sentences. " +
       "Include EVERY person mentioned, even one-off characters. "+(input.stop.length==="detailed" ? "Cover every episode when possible. " : "")) +
+    (input.stop.length==="standard" ?
+      "Fill BOTH compact and points. First write compact, a chronological 30-second edit of the same events. Exclude premise. Write 4–8 very short complete sentences, " +
+      "under 65 words in total. Each needs its own passage ID. Start with setup and end at the stop. " +
+      "Keep ALL pivotal deaths, betrayals and big reveals changing the main story, including earlier seasons. Cut secondary details first. " +
+      "Include these turns in points too and include people from both edits in cast. " :
+      "Leave compact empty. Preserve the major deaths, betrayals and big reveals driving the story through the stop. ") +
     (repair ? "The previous pass missed verified coverage. Use simple subject-verb sentences very close to the sources. " : ""),
     {passages:evidence(input), through:tag(input.stop), mandatoryStoryBeatsInOrder:outline(input), requirements:requirements(input),
       anchors:short ? undefined : plan.anchors, setup:plan.setup});
@@ -230,7 +257,18 @@ async function write(input:Input,ask:Ask,repair:boolean) {
     if (/\b(?:no memory of (?:anything|everything)|opening scene|episode opens|episode ends)\b/i.test(grounded.text)) return [];
     return sentences(grounded.text).map(text=>({episode:grounded.episode,text}));
   }).filter((p,i,all)=>safePoint(input,p) && !openings.some(o=>o.text===p.text) && all.findIndex(x=>x.text===p.text)===i);
-  const {cast:relations,bridge}=relationships(input,plot);
+  let compact=input.stop.length==="standard" ? (draft.compact??[]).flatMap(p=>{
+    const point={episode:p.episode.split(".")[0],text:p.text.trim()};
+    return safePoint(input,point) && sentences(point.text).length===1 ? [point] : [];
+  }) : [];
+  const order=(p:Point)=>input.sources.findIndex(s=>s.episode===p.episode);
+  if(input.stop.length==="standard" && !keepsTurns(input,compact))
+    for(const {episode,text} of pivotalDeaths(input)) if(safePoint(input,{episode,text})) compact.push({episode,text});
+  compact.sort((a,b)=>order(a)-order(b));
+  const setup=relationshipBeats(input).setup;
+  const first=input.sources[0].episode;
+  if(setup && compact.length) compact=[setup,...compact.filter(p=>p.episode!==first)];
+  const {cast:relations,bridge}=relationships(input,[...plot,...compact]);
   const ordered = selectBeats(input,plot,openings);
   if(!short) for(const p of bridge) {
     const person=p.text.split(" ")[2];
@@ -257,10 +295,15 @@ async function write(input:Input,ask:Ask,repair:boolean) {
     return {...c,description:role.replace(/\b(drug lord|dealer|agent) (?:distributor|brother-in-law)$/i,"$1")};
   }).filter(c=>isRole(c.description))
     .map(c=>identify(input,{...c,episode:c.episode.split(".")[0]})).filter((c):c is Character=>!!c);
-  const candidates = [...pinned,...people];
+  const index=(c:Character)=>input.sources.findIndex(s=>s.episode===c.episode);
+  const jobs=explicitJobs(input,[...openings,...ordered,...compact],[...pinned,...people]);
+  const candidates = [...pinned,...people,...jobs].sort((a,b)=>index(b)-index(a));
   const cast = short ? candidates.filter((c,i)=>!candidates.slice(0,i).some(p=>[p.name,...p.aliases].some(n=>[c.name,...c.aliases].includes(n)))).filter(c=>[c.name,...c.aliases].some(name=>
     [...openings,...ordered].some(p=>p.text.includes(name)))) : candidates;
-  return {openings,plot:ordered,people:cast};
+  if (input.stop.length==="standard" && (compact.length<3 || compact.at(-1)?.episode!==tag(input.stop) ||
+      [openings[0],...compact].map(p=>p?.text).join(" ").split(/\s+/).length>90))
+    compact=shortSelection(input,openings[0],ordered,compact);
+  return {openings,plot:ordered,people:cast,compact};
 }
 
 // Select and order whole sentences BEFORE the joint check. Preserve setup,
@@ -339,6 +382,12 @@ const auditPrompt =
   "The last story point is the closing box. Ignore rejected lines and alternatives when evaluating the retained prose. " +
   "Reject any lines left dangling or contradictory by cuts. Allow chronology jumps. Set coherent and safe only " +
   "for a readable, spoiler-free remaining story, ending only if it leaves the leads at the selected stop. " +
+  "Consider roles as of through. Reject outdated jobs. For all lengths check the main turning points against the evidence through the stop. " +
+  "For standard ONLY: ids >= storyCount are ALTERNATIVE short sentences. Verify each but EXCLUDE them from the main coherence and ending verdicts. " +
+  "The short edit is the FIRST supported premise plus ONLY ids >= storyCount in order. Evaluate it after excluding rejected lines. " +
+  "Set turnsComplete only if this exact edit reads coherently, is safe, ends at the stop and retains all pivotal deaths, " +
+  "betrayals and identity reveals driving the main arc. Ignore secondary characters and subplots. " +
+  "For short assess turnsComplete on the retained story itself. " +
   "For short require the immediate stakes, which may be implicit in the last action. Cast is separate from the prose.";
 
 function unpack({id,issue,claims}:Finding):Verdict {
@@ -353,10 +402,13 @@ function unpack({id,issue,claims}:Finding):Verdict {
 const rolePoint = (c:Character)=>({episode:c.episode,text:c.name+" is "+c.description+"."});
 async function roles(input:Input,people:Character[],ask:Ask,text:Point[]) {
   const claims = people.map(rolePoint);
-  const payload={passages:evidence(input),roles:claims.map((p,id)=>({...p,id}))};
+  const payload={passages:evidence(input),roles:claims.map((p,id)=>({...p,id,
+    refs:input.sources.find(s=>s.episode===p.episode)?.passages.filter(v=>v.text.includes(people[id].name)).map(v=>v.id)}))};
   const instructions=
     "Independently check each numbered character role against its tagged source episode. Return roles " +
-    "with id and ONE exact supporting passage ID as ref only for directly stated jobs or relationships. " +
+    "with numeric id and ONE exact supporting passage ID (e.g. S1E1.3) from refs as ref only for directly stated jobs or relationships. " +
+    "Review the entire timeline through the stop. Reject outdated or superseded roles even if once true. " +
+    "Prefer the latest supported relationship. Give a replacement in cast if the original became stale. Leave compact empty. " +
     "Reject inferences, swapped relatives, later facts, events, tautologies and garbled labels. ";
   let result:{cast?:Character[];roles:{id:number;ref:string}[]};
   try {
@@ -386,29 +438,40 @@ async function inspect(input:Input, draft:Awaited<ReturnType<typeof write>>, ask
   const {openings,plot,people} = draft;
   const short = input.stop.length==="short";
   const text = [...openings,...plot];
-  const points = short ? [...text,...people.map(rolePoint)] : text;
+  const points = short ? [...text,...people.map(rolePoint)] : [...text,...draft.compact];
   const tags = new Set(points.map(p=>p.episode));
   const main = ask(repair ? `repair-${checker}` : checker)("check",auditPrompt,{
-    passages:input.sources.filter(s=>tags.has(s.episode)).flatMap(s=>s.passages),
+    passages:input.sources.flatMap(s=>tags.has(s.episode) ? s.passages :
+      s.passages.filter(p=>/\b(?:kill(?:ed|s)?|betray\w*|dies?|dead|death|reveal\w*|discovers?|realizes?|succumbs?)\b/i.test(p.text))),
     through:tag(input.stop),length:input.stop.length,openingCount:openings.length,storyCount:text.length,
     points:points.map((p,id)=>({...p,id})),
   });
   // Both branches read the same immutable draft. A failed check cannot
   // outlive the job or write pending costs after the job is finalized.
   const [audit,cast] = await Promise.allSettled([main,short ? Promise.resolve({checked:[],extra:[] as Character[]}) :
-    roles(input,people,ask(repair ? "repair" : "characters"),text)]);
+    roles(input,people,ask(repair ? "repair" : "characters"),points)]);
   if (audit.status==="rejected") throw audit.reason;
   if (cast.status==="rejected") throw cast.reason;
   const response:Audit = audit.value;
   const verdicts = response.verdicts.map(unpack);
   const checked = review(input,points,verdicts);
   const roleChecks = short ? checked.slice(text.length) : cast.value.checked;
-  const guide:Guide = {characters:[...people.filter((_,i)=>roleChecks[i]?.kept),...cast.value.extra],reviews:[roleChecks],missing:[]};
+  const characters=[...people.filter((_,i)=>roleChecks[i]?.kept),...cast.value.extra];
+  const rank=(c:Character)=>input.sources.findIndex(s=>s.episode===c.episode);
+  characters.sort((a,b)=>rank(b)-rank(a));
+  const guide:Guide = {characters,reviews:[roleChecks],missing:[]};
   const result:Outcome = {verdicts,openings:checked.slice(0,openings.length),initial:checked.slice(openings.length,text.length),guide};
   // If local validation drops a claim the model marked supported, its
   // coherence verdict no longer applies to the actual remaining prose.
   const consistent = checked.slice(0,text.length).every(row=>row.verdict && (!row.verdict.complete || row.kept));
-  const safe=consistent && response.safe===true;
+  if (input.stop.length==="standard") {
+    const opening=result.openings?.find(p=>p.kept);
+    const edit=checked.slice(text.length);
+    const rows=opening ? [opening,...edit.filter(r=>r.kept)] : [];
+    const valid=response.turnsComplete && rows.length>=4 && edit.every(row=>row.verdict && (!row.verdict.complete || row.kept));
+    result.compact=valid && keepsTurns(input,rows) ? rows.map(({episode,text})=>({episode,text})) : [];
+  }
+  const safe=consistent && response.safe===true && (!short || (response.turnsComplete===true && keepsTurns(input,result.initial.filter(r=>r.kept))));
   return {result,safe,flow:safe && response.coherent===true && response.ending===true};
 }
 
@@ -525,10 +588,43 @@ export async function rescueShort(input:Input,run:RecordV2,checker:Model,ask:Ask
   const ordered=input.sources.flatMap(s=>plot.filter(p=>p.episode===s.episode));
   if(ordered.length<3 || ordered.at(-1)!==ending) return;
   log({section:"short",retries:1,reason:"checking compact source fallback"});
-  const {result,flow}=await inspect(input,{openings,plot:ordered,people:[]},ask,checker,true);
+  const {result,flow}=await inspect(input,{openings,plot:ordered,people:[],compact:[]},ask,checker,true);
   const story=storyPoints(input,result);
   if(!flow || !completeStory(input,story)) return;
   result.guide=previous?.guide ?? result.guide;
   result.recap=annotate(story.points,result.guide!.characters).lines.map(l=>l.annotated);
   run.results[checker]=result;
+}
+
+// Pick whole sentences before verification. Shorter alternatives can
+// preserve turns that would otherwise lose out to a long setup or ending.
+export function shortSelection(input:Input,opening:Point,plot:Point[],alternatives:Point[]=[]){
+  if(!opening || plot.length<3) return [];
+  const first=plot[0],last=plot.at(-1)!;
+  const candidates=[...plot.slice(1,-1),...alternatives].filter(p=>
+    p.episode!==first.episode && p.episode!==last.episode && safePoint(input,p) &&
+    !/^(?:They|He|She|It|In a flashback|Impressed|Enraged)\b/.test(p.text));
+  const score=(p:Point)=>/\b(?:kill[s]?|dies?|death|betrays?|reveals?|discovers?|realizes?|succumbs?)\b/i.test(p.text) ? 3 :
+    /\b(?:shoots|fires|slits|admits|confesses|poisons|attacks|finds)\b/i.test(p.text) ? 2 : 1;
+  const required=keepsTurns(input,[first,last]) ? [] : pivotalDeaths(input).map(({episode,text})=>({episode,text}));
+  const chosen=[first,...required,last];
+  for (const p of candidates.sort((a,b)=>score(b)-score(a)||a.text.length-b.text.length)) {
+    if(chosen.some(c=>c.episode===p.episode) ||
+       [opening,...chosen,p].map(c=>c.text).join(" ").split(/\s+/).length>88) continue;
+    chosen.push(p);
+  }
+  if(chosen.length<3) chosen.splice(-1,0,plot.at(-2)!);
+  return input.sources.flatMap(s=>chosen.filter(p=>p.episode===s.episode));
+}
+
+// A saved Standard may have no usable compact edit. Reuse its verified
+// sentences, with one new fact and coherence verdict on the exact selection.
+export async function checkSelection(input:Input,points:Point[],ask:AskFor,checker:Model){
+  const [opening,...plot]=points;
+  if(!completeStory({...input,stop:{...input.stop,length:"standard"}},{points,hasPremise:true})) return;
+  const selected=shortSelection(input,opening,plot);
+  const {result,flow}=await inspect(input,{openings:[opening],plot:selected,people:[],compact:[]},ask,checker,false);
+  const story=storyPoints(input,result);
+  if(flow && story.points.length===1+result.initial.filter(p=>p.kept).length && completeStory(input,story))
+    return story.points;
 }

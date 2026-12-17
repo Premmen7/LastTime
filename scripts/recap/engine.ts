@@ -65,20 +65,20 @@ const flowSchema = {type:"object", additionalProperties:false, required:["cohere
 // Draft and role verification share one Haiku schema. Changing the schema
 // invalidates the provider's source-prefix cache even when the text is identical.
 const storySchema = {type:"object",additionalProperties:false,
-  required:["premise","alternative","points","cast","roles"], properties:{
-    premise:string,alternative:string,...plotSchema.properties,
+  required:["premise","alternative","points","cast","roles","compact"], properties:{
+    premise:string,alternative:string,...schema("compact",{episode:string,text:string}).properties,...plotSchema.properties,
     ...schema("cast",{name:string,aliases:strings,episode:string,description:string}).properties,
     ...schema("roles",{id:{type:"integer"},ref:string}).properties,
   }};
-const jointSchema = {type:"object",additionalProperties:false,required:["verdicts","coherent","safe","ending"],
+const jointSchema = {type:"object",additionalProperties:false,required:["verdicts","coherent","safe","ending","turnsComplete"],
   properties:{...schema("verdicts",{id:{type:"integer"},claims:strings,
     issue:{type:"string",enum:["supported","unsupported","incomplete","spoiler"]}}).properties,
-    coherent:boolean,safe:boolean,ending:boolean}};
+    coherent:boolean,safe:boolean,ending:boolean,turnsComplete:boolean}};
 
 export type Call = { model: Model; stage: "generate" | "cast" | "check" | "legacy" | "flow"; id: string; usage: Usage; usd: number; ms:number };
 export function storyRequest(stage:Call["stage"], system:string, payload:object, length:Input["stop"]["length"]) {
   const {passages,...task} = payload as {passages:{id:string;text:string}[]};
-  const limits = {short:2000,standard:3600,detailed:6000};
+  const limits = {short:2000,standard:stage==="generate" ? 7200 : 4600,detailed:6000};
   const checking = stage==="check";
   const source = passages.map(p=>p.id+" "+p.text).join("\n");
   // Keep untrusted summaries in a user block. Nothing stop-specific or

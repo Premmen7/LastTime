@@ -1,0 +1,55 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { cost, type Model } from "./engine";
+
+// All prices in engine.cost are exact in billionths of a dollar. Keep
+// interrupted calls reserved until their usage can be reconciled.
+const units = 1e9;
+const cap = 2 * units;
+type Entry = { key:string; group:string; spent:number; holds:number[]; status:string; ms?:number; reason?:string };
+export class BudgetStop extends Error {}
+
+export function maximum(model:Model, request:{max_tokens:number}) {
+  // One token per UTF-8 byte, including schema, plus framing allowance.
+  // Price every input token as a cache write and assume full output.
+  return Math.ceil(units*cost({input_tokens:0,cache_creation_input_tokens:
+    Buffer.byteLength(JSON.stringify(request))+4096,output_tokens:request.max_tokens},model));
+}
+
+export class Ledger {
+  readonly entries:Entry[];
+  constructor(private path?:string){
+    this.entries=path && existsSync(path) ? JSON.parse(readFileSync(path,"utf8")) : [];
+  }
+  private save() {
+    if(!this.path) return;
+    writeFileSync(this.path+".tmp",JSON.stringify(this.entries,null,2)+"\n",{flush:true});
+    renameSync(this.path+".tmp",this.path);
+  }
+  get total(){return this.entries.reduce((sum,e)=>sum+e.spent,0);}
+  get held(){return this.entries.flatMap(e=>e.holds).reduce((a,b)=>a+b,0);}
+  start(key:string,group:string){
+    const row:Entry={key,group,spent:0,holds:[],status:"active"};
+    this.entries.push(row);
+    this.save();
+    return row;
+  }
+  reserve(row:Entry,amount:number) {
+    if(!Number.isSafeInteger(amount) || amount<=0 || this.total+this.held+amount>cap) throw new BudgetStop();
+    const index=row.holds.push(amount)-1;
+    this.save();
+    return (usd:number)=>{
+      const spent=Math.round(usd*units);
+      if(!row.holds[index] || !Number.isSafeInteger(spent) || spent<0) throw new Error("Invalid settlement");
+      row.spent+=spent;
+      row.holds[index]=0;
+      this.save();
+      if(spent>amount) throw new BudgetStop();
+    };
+  }
+  finish(row:Entry,status:string,ms:number,reason?:string) {
+    Object.assign(row,{status,ms,reason});
+    this.save();
+    console.log(row.key,row.status,reason??"",ms+"ms","$"+(row.spent/units).toFixed(8),
+      "total $"+(this.total/units).toFixed(8),"reserved $"+(this.held/units).toFixed(8));
+  }
+}

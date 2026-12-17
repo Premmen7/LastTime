@@ -7,6 +7,7 @@ import { database } from "../../src/lib/database";
 import { cached, dailyLimit, digest, finish, recordCost, reportProblem, reserve, status, todayUsage } from "../../src/lib/usage";
 import { cacheKey, shows } from "../../src/lib/catalog";
 import type { Audit } from "../audit/collect";
+import { savePremade } from "../recap/premade-cache";
 import { prepare } from "../recap/sources";
 
 if (existsSync(".env.local")) loadEnvFile(".env.local");
@@ -30,6 +31,14 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     const db = Object.create(client);
     db.query = (sql: string, params?: unknown[]) => client.query(sql.replaceAll("lasttime.", schema+"."), params);
     const key = cacheKey({slug:"wednesday",season:1,episode:1,length:"short"}), ip = "192.0.2.10";
+    const premade={slug:"wednesday",season:1,episode:8,length:"standard" as const,
+      recap:{lines:[{tag:"S1E8",text:"Verified."}],credits:[]}};
+    assert.ok(await savePremade(db,premade));
+    assert.ok(!await savePremade(db,{...premade,recap:{lines:[],credits:[]}}));
+    assert.deepEqual(await reserve(db,cacheKey(premade),"visitor",ip),{hit:premade.recap});
+    assert.equal((await todayUsage(db)).completed,0);
+    assert.equal((await todayUsage(db)).usd,0);
+    assert.equal((await db.query("select count(*)::int n from lasttime.reservations")).rows[0].n,0);
     const slot = await reserve(db, key, "one", ip);
     assert.ok("id" in slot);
     assert.deepEqual(await reserve(db, key, "other", ip), { pending:slot.id });
