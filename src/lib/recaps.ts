@@ -2,7 +2,8 @@ import "server-only";
 import { database, transaction } from "./database";
 import type { Audit } from "../../scripts/audit/collect";
 import { client, defaultChecker } from "../../scripts/recap/engine";
-import { evaluate, fresh, safeReason, type Diagnostic } from "../../scripts/recap/pipeline";
+import { fresh, safeReason, type Diagnostic } from "../../scripts/recap/pipeline";
+import { publishStory } from "../../scripts/recap/story";
 import { prepare } from "../../scripts/recap/sources";
 import { cacheKey, type Choice } from "./catalog";
 import { recapDocument } from "./recap-service";
@@ -10,9 +11,9 @@ import { finish, recordCost, reserve, type Failure, type Progress } from "./usag
 
 export async function runJob(id: string, q: Choice) {
   const db = database();
-  const deadline = Date.now() + 265_000;
+  const deadline = Date.now() + 180_000;
   const events: Diagnostic[] = [];
-  const retries = () => new Set(events.filter(e=>e.retries > 0).map(e=>e.section)).size;
+  const retries = () => Math.max(0,...events.map(e=>e.retries));
   let stage: Progress = "reading";
   let usd = 0;
   let failure: Failure = "database";
@@ -36,7 +37,7 @@ export async function runJob(id: string, q: Choice) {
     const key = process.env.ANTHROPIC_API_KEY ?? "";
     stage = "writing";
     await persist();
-    await evaluate(input, run, defaultChecker, purpose => async (kind,system,payload) => {
+    await publishStory(input, run, defaultChecker, purpose => async (kind,system,payload) => {
       if (stage === "writing" && kind === "check") {
         stage = "checking";
         await persist();
@@ -48,16 +49,18 @@ export async function runJob(id: string, q: Choice) {
       try {
         return await client(key, async call => {
           run.calls.push({ ...call, purpose });
+          console.info("recap stage", {id, purpose, stage:kind, model:call.model, ms:call.ms, usd:call.usd, usage:call.usage});
           usd += call.usd;
           failure = "database";
           await recordCost(db,id,usd,"pending");
           failure = "api";
-        }, defaultChecker, signal)(kind,system,payload);
+        }, defaultChecker, signal, q.length)(kind,system,payload);
       } catch (error) {
         if (signal.aborted) throw new Error("Time budget exhausted");
         throw error;
       }
-    }, persist, log, true);
+    }, log);
+    await persist();
     failure = "verification";
     const document = recapDocument(q,input,run);
     failure = "database";

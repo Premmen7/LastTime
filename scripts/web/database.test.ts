@@ -34,7 +34,10 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     assert.ok("id" in slot);
     assert.deepEqual(await reserve(db, key, "other", ip), { pending:slot.id });
     assert.deepEqual(await status(slot.id,db),{stage:"reading"});
+    // Parallel verification can deliver the earlier cumulative charge last.
+    await recordCost(db, slot.id, 0.002, "pending");
     await recordCost(db, slot.id, 0.001, "pending");
+    assert.equal((await todayUsage(db)).usd,0.002);
     const recap = {lines:[{tag:"S1E1",text:"Test."}],credits:[]};
     await finish(db, slot.id, 0.023, {recap});
     assert.deepEqual(await status(slot.id,db),{recap});

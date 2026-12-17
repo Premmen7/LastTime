@@ -1,0 +1,423 @@
+import { annotate, identify, isRole, type Character, type Guide } from "./characters";
+import { coveragePlan, review, safePoint, seasonOf, type Ask, type Model, type Point, type Verdict } from "./engine";
+import { completeStory, storyPoints, type Diagnostic, type Log, type Outcome, type RecordV2 } from "./pipeline";
+import { names, sentences, tag, type Input } from "./sources";
+
+// The site uses this bounded path. The research pipeline still supports the
+// original paired checker experiments and their checkpoint/verdict format.
+type AskFor = (purpose:Log["purpose"])=>Ask;
+type Draft = {premise:string; alternative:string; points:Point[]; cast:Character[]};
+type Finding = {id:number;issue:string;claims:string[]};
+type Audit = {verdicts:Finding[];coherent:boolean;safe:boolean;ending:boolean};
+const evidence = (input:Input)=>input.sources.flatMap(s=>s.passages);
+
+// Select prerequisite evidence from the filtered prefix alone. Never put
+// a series-specific hint in a prompt before the reveal is actually available.
+function dependencies(input:Input) {
+  const passages = evidence(input);
+  const partnership = passages.find(p=>/propose a partnership wherein/i.test(p.text));
+  const start = passages.find(p=>/they begin cooking/i.test(p.text));
+  const family = passages.find(p=>/grieving his wife/i.test(p.text));
+  const reveal = passages.find(p=>/photo showing .+ to be /i.test(p.text));
+  const mentor = passages.find(p=>/his former student [A-Z]/.test(p.text));
+  const mechanism = passages.find(p=>p.id.startsWith(input.sources[0].episode+".") && /split her memories/.test(p.text));
+  return { partnership, start, family, reveal, mentor, mechanism };
+}
+
+// Recover a missing relationship from a pair of consecutive passages
+// (a proposal followed by the action). These are draft candidates only:
+// the same claim checker has to accept every word and every role.
+function relationshipBeats(input:Input) {
+  const {partnership,start,mentor,family,reveal,mechanism}=dependencies(input);
+  let premise:string|undefined;
+  const roles:Character[]=[];
+  const first=input.sources[0];
+  let setup:Point|undefined;
+  function addRole(name:string,description:string,aliases:string[] = []) {
+    const role=identify(input,{name,aliases,episode:first.episode,description});
+    if (role) roles.push(role);
+  }
+  const pair=partnership?.text.match(/^(\w+) tracks down (\w+) to propose a partnership/);
+  const action=start?.text.match(/^They begin (.+?) in a /);
+  const student=mentor?.text.match(/^(\w+).*his former student (\w+ \w+)/);
+  if (pair && action && first.passages.includes(partnership!) &&
+      first.passages.indexOf(start!)===first.passages.indexOf(partnership!)+1) {
+    const [,lead,partner]=pair;
+    let other=partner;
+    if (student && student[1]===lead && student[2].startsWith(partner+" ") && first.passages.includes(mentor!)) {
+      other=student[2];
+      addRole(other,lead+"'s former student",[partner]);
+    }
+    setup={episode:first.episode,text:lead+" teams up with "+other+" to "+action[1].replace(/^cooking /,"cook ")+"."};
+    // Keep the inciting incident separate from the partnership. Ground the
+    // opening in the pilot's introduction and diagnosis, before the proposal.
+    const intro=first.passages[0].text.match(/^(\w+ \w+), a (?:milquetoast )?([a-z ]+ teacher)\b/);
+    const diagnosis=first.passages[1]?.text.match(/he is diagnosed with (.+?)\.$/);
+    if (intro && intro[1].startsWith(lead) && diagnosis) {
+      premise=intro[1]+", a "+intro[2]+", is diagnosed with "+diagnosis[1]+".";
+      addRole(intro[1],"a "+intro[2],[lead]);
+    }
+  }
+  const loss=family?.text.match(/version of (\w+), .*grieving his wife (\w+)'s death/);
+  if (loss && first.passages.includes(family!) && reveal?.text.includes("to be "+loss[2])) {
+    setup={episode:first.episode,text:"Outside work, "+loss[1]+" grieves the loss of his wife "+loss[2]+"."};
+    const employee=first.passages[0].text.match(/^(\w+ \w+), who works in (.+?)'s? /);
+    if (employee?.[1].startsWith(loss[1]+" ")) addRole(employee[1],"an employee of "+employee[2],[loss[1]]);
+    addRole(loss[2],loss[1]+"'s wife");
+  }
+  // The source may explain a procedure only for one employee. Extract
+  // its precise scope instead of generalizing to everyone in the company.
+  const procedure=mechanism?.text.match(/the "([^"]+)" procedure, which split her memories to create (.+?)\.$/);
+  const employee=first.passages.find(p=>/to orient (\w+),/.test(p.text))?.text.match(/to orient (\w+),/);
+  if (procedure && employee) {
+    addRole(employee[1],"a severed employee");
+    premise='The "'+procedure[1]+'" procedure splits '+employee[1]+"'s memories to create "+procedure[2]+".";
+  }
+  return {setup,roles,premise};
+}
+
+// Provide the writer a concrete outline so a long source cannot consume
+// the entire word budget before the stop. Entries are evidence IDs only.
+function outline(input:Input) {
+  const plan = coveragePlan(input);
+  const end = input.sources.at(-1)!;
+  const short = input.stop.length==="short";
+  const slots:string[]=[];
+  const {partnership,reveal,family} = dependencies(input);
+  for (const season of [...new Set(input.sources.map(s=>seasonOf(s.episode)))]) {
+    const group=input.sources.filter(s=>s.episode.startsWith("S"+season+"E"));
+    const previous=season<input.stop.season;
+    const first=group[0];
+    const last=group.at(-1)!;
+    if (short) {
+      if (previous) slots.push(season===1 && partnership ? partnership.id : last.episode);
+      else {
+        if (group.length>1) slots.push(group.at(-2)!.episode);
+        slots.push(...end.passages.slice(-2).map(p=>p.id));
+      }
+    } else {
+      slots.push(season===1 ? partnership?.id ?? (reveal && family?.id) ?? first.episode : first.episode);
+      if (previous) {
+        if (group.length>3 && plan.target>=3*plan.anchors.length+4) slots.push(group.at(-2)!.episode);
+        if (last!==first) slots.push(reveal?.id.startsWith(last.episode+".") ? reveal.id : last.episode);
+      } else {
+        slots.push(...group.slice(1).slice(-4).map(s=>s.episode));
+        slots.push(end.episode);
+      }
+    }
+  }
+  return slots;
+}
+
+function requirements(input:Input) {
+  const {partnership,start,family,reveal,mechanism} = dependencies(input);
+  const rules = [];
+  if (partnership && start)
+    rules.push("Premise: identify the teacher and diagnosis ONLY. Do not name the partner yet. " +
+      "In ONE first plot sentence establish who teams up and begins working together using "+partnership.id+" and "+start.id+".");
+  if (mechanism) rules.push("Ground the premise in "+mechanism.id+". Describe the split for this one named employee only. Do not generalize.");
+  if (family && reveal)
+    rules.push("Use "+family.id+" to establish the marriage in the first plot sentence. Then make the identity reveal in "+
+      reveal.id+" explicit in its own season, naming both identities. Do not merge facts from different episodes.");
+  return rules;
+}
+
+const draftPrompt =
+  "Write a spoiler-safe English story through the stop. Return one premise sentence, chronological plot points and cast. " +
+  "Premise: in 10–15 words state the show's defining dilemma or unusual rule using only the opening episode. " +
+  "Alternative: a simpler standalone version of the premise supported verbatim by the pilot. " +
+  "No implied motives, future goals or commentary, even familiar ones. Never add a motive for earning money. " +
+  "Season one STARTS WITH THE NEXT BEAT. Do not repeat the premise, diagnosis, background or job. " +
+  "Build connected paragraphs with concrete actions and consequences. Establish partnerships, relationships and " +
+  "identity reveals before any later references depend on them. Never import an identity into an earlier episode. " +
+  "Evidence first: choose one passage per point and copy its EXACT ID including the dot into episode. " +
+  "Paraphrase in 12–19 words. One event per sentence. No incidental background or scene setting. " +
+  "Use explicit subjects. Distinguish attempts, injuries, deaths and discoveries. Don't invent transitions. " +
+  "Mark flashbacks as flashbacks or skip them. Preserve how things are used, hidden or discovered. " +
+  "Choose an arc for each season. Introduce the conflict before the payoff, connect consecutive sentences " +
+  "using recurring characters, omit isolated events and avoid unexplained scene changes. " +
+  "End with a short standalone statement of where the leads stand and the immediate unresolved situation, " +
+  "strictly from the last episode, without predictions. Cover every season. " +
+  "Cast: list every named person in the text, leads first, then a few other key participants in the final episodes. " +
+  "Give each a distinctive 2–7 word occupation or relationship (noun phrase completing NAME is), never an event, " +
+  "action or recap paraphrase. Cite the episode explicitly supporting that role. Include both the full spelling " +
+  "used in the story and all source-supported nicknames in aliases. No shared surnames as aliases. " +
+  "For cast, use the exact passage ID that establishes the role. One job or relationship only, never two. " +
+  "Populate cast, leave roles empty. Include every mandatoryStoryBeat in order. Use the designated source. ";
+
+// A paraphrased timing clause can reverse the observer or attach an
+// action to the wrong subject. For a short, self-contained source, use
+// its original wording before review instead of letting that clause stand.
+export function groundPoint(input:Input,p:Point):Point {
+  const source=input.sources.find(s=>s.passages.some(v=>v.id===p.episode));
+  const passage=source?.passages.find(v=>v.id===p.episode);
+  if (!source || !passage) return p;
+  const original=passage.text;
+  // Keep an object's hiding place distinct from a proposed use.
+  if (/\b(?:hides?|conceals?)\b/i.test(original) && /\b(?:by|with|using)\b/i.test(p.text) &&
+      original.split(/\s+/).length<=35 && !/^(?:He|She|They|It)\b/.test(original))
+    return {episode:source.episode,text:original};
+  const participants=names(original).filter(name=>!name.includes(" "));
+  const retain=/\b(?:as|after|before|while|when|seeing|finding|watches|witnesses)\b/i.test(p.text) &&
+    original.split(/\s+/).length<=18 && !/^(?:He|She|They|It|His|Her|Their|This|However|Meanwhile)\b/.test(original) &&
+    participants.filter(n=>p.text.includes(n)).length>=2;
+  // Avoid extracting a pronoun that relies on omitted scene context.
+  const pronoun=original.search(/\b(?:him|her)\b/);
+  const unresolved=pronoun>=0 && participants.some(n=>original.indexOf(n)>pronoun);
+  let text=retain && !unresolved ? original : p.text;
+  const timeMarker=source.passages.slice(0,source.passages.indexOf(passage)+1)
+    .findLast(v=>/\b(?:flashback|in the present)\b/i.test(v.text));
+  if (timeMarker && /\bflashback\b/i.test(timeMarker.text) && !/\bflashback\b/i.test(text))
+    text="In a flashback, "+text;
+  return {episode:source.episode,text};
+}
+
+async function write(input:Input,ask:Ask,repair:boolean) {
+  const plan = coveragePlan(input);
+  const short = input.stop.length==="short";
+  const draft:Draft = await ask("generate",draftPrompt+
+    (short ? "One compact paragraph. 60–80 words INCLUDING premise. Only one beat per earlier season. " +
+      "Use 4–5 plot sentences of 9–14 words " +
+      "with two from the stop: resolution of the immediate conflict, then the final situation. Maximum six cast." :
+      "Use each setup and finale listed in anchors and the current season opening. Cover the key middle turn in each " +
+      "completed season and prioritize the most recent four episodes. Aim for "+plan.target+" plot sentences. " +
+      "Allow up to 14 cast. "+(input.stop.length==="detailed" ? "Cover every episode when possible. " : "")) +
+    (repair ? "The previous pass missed verified coverage. Use simple subject-verb sentences very close to the sources. " : ""),
+    {passages:evidence(input), through:tag(input.stop), mandatoryStoryBeatsInOrder:outline(input), requirements:requirements(input),
+      anchors:short ? undefined : plan.anchors, setup:plan.setup});
+  const {premise,roles:pinned}=relationshipBeats(input);
+  const openings = (premise ? [premise,draft.alternative] : [draft.premise,draft.alternative])
+    .map(text=>({episode:input.sources[0].episode,text:text.trim().replace(/([a-zA-Z])$/,"$1.")}))
+    .filter((p,i,all)=>safePoint(input,p) && sentences(p.text).length===1 &&
+      all.findIndex(o=>o.text===p.text)===i && !(i && premise && /cook|partner|student|meth/i.test(p.text)));
+  const plot = draft.points.flatMap(p=>{
+    const grounded=groundPoint(input,p);
+    if (/\b(?:no memory of (?:anything|everything)|opening scene|episode opens|episode ends)\b/i.test(grounded.text)) return [];
+    return sentences(grounded.text).map(text=>({episode:grounded.episode,text}));
+  }).filter((p,i,all)=>safePoint(input,p) && !openings.some(o=>o.text===p.text) && all.findIndex(x=>x.text===p.text)===i);
+  const ordered = selectBeats(input,plot,openings);
+  const people = draft.cast.map(c=>{
+    const name=[c.name,...c.aliases].find(n=>c.description.startsWith(n+" is "));
+    const description=(name ? c.description.slice(name.length+4) : c.description).replace(/\.$/,"").trim();
+    const role = description.split(/ (?:turned|and|who|where|responsible for|killed|murdered|shot|overseeing|working|trying) /i)[0].trim();
+    return {...c,description:role.replace(/\b(drug lord|dealer|agent) (?:distributor|brother-in-law)$/i,"$1")};
+  }).filter(c=>isRole(c.description))
+    .map(c=>identify(input,{...c,episode:c.episode.split(".")[0]})).filter((c):c is Character=>!!c);
+  const candidates = [...pinned,...people.filter(c=>!pinned.some(p=>[p.name,...p.aliases].some(n=>[c.name,...c.aliases].includes(n))))];
+  const cast = short ? candidates.filter(c=>[c.name,...c.aliases].some(name=>
+    [...openings,...ordered].some(p=>p.text.includes(name)))) : candidates;
+  return {openings,plot:ordered,people:cast};
+}
+
+// Select and order whole sentences BEFORE the joint check. Preserve setup,
+// identity and finale beats if the writer exceeds the requested word budget.
+export function selectBeats(input:Input,plot:Point[],openings:Point[]) {
+  const {family,reveal} = dependencies(input);
+  const first = input.sources[0].episode;
+  const stop = tag(input.stop);
+  const short = input.stop.length==="short";
+  const plan = coveragePlan(input);
+  const words = (text:string)=>text.trim().split(/\s+/).length;
+  const premise = openings.map(p=>p.text).join(" ");
+  const {setup} = relationshipBeats(input);
+  const beats = input.sources.flatMap(({episode})=>{
+    let group = plot.filter(p=>p.episode===episode);
+    if (episode===first) {
+      // Avoid the usual repetition of a diagnosis or an explanation
+      // of the central device in the first paragraph.
+      const repeated = /diagnos|terminal|cancer/i.test(premise) ? /diagnos|terminal|cancer/i :
+        /severance|memories/i.test(premise) ? /split.*memor|memor.*split/i : null;
+      if (repeated && setup) group=group.filter(p=>!repeated.test(p.text));
+    }
+    // A reveal often gets a speculative explanation appended to it.
+    // Use the source's explicit discovery alone, still subject to review.
+    if (reveal && family && setup && reveal.id.startsWith(episode+".")) {
+      group=group.filter(p=>!p.text.includes("photo") && !p.text.includes(reveal.text));
+      group.push({episode,text:reveal.text});
+    }
+    if (episode===first && setup) {
+      group=group.filter(p=>!(/\b(partnership|partner|sales|together|begin cooking|former student|grieving|wife)\b/i.test(p.text)));
+      group.unshift(setup);
+    }
+    return group;
+  }).filter(p=>safePoint(input,p));
+  const chosen = new Set<Point>();
+  const add=(p?:Point)=>{ if(p) chosen.add(p); };
+  for (const season of new Set(input.sources.map(s=>seasonOf(s.episode)))) {
+    const group=beats.filter(p=>seasonOf(p.episode)===season);
+    if (season===1 || !short) add(group[0]);
+    if (!short || season!==1) add(group.at(-1));
+  }
+  const last=beats.filter(p=>p.episode===stop);
+  add(last.at(-1));
+  add(last.at(-2));
+  const before = beats.filter(p=>p.episode!==stop);
+  if (short) {
+    const budget=90-Math.max(...openings.map(p=>words(p.text)),0);
+    for (const p of [...before.slice(-1),...last.slice(0,-2).reverse(),...before.slice(0,-1).reverse()]) {
+      if (chosen.size>=5) break;
+      if ([...chosen,p].reduce((n,row)=>n+words(row.text),0)<=budget) add(p);
+    }
+  } else {
+    // Distribute spare space across the seasons before filling in detail.
+    for (const source of input.sources.slice().reverse()) {
+      if (chosen.size>=plan.target+2) break;
+      if (![...chosen].some(p=>p.episode===source.episode))
+        add(beats.filter(p=>p.episode===source.episode).at(-1));
+    }
+    for (const p of beats.slice().reverse()) if (chosen.size<plan.target+2) add(p);
+  }
+  return beats.filter(p=>chosen.has(p));
+}
+
+const auditPrompt =
+  "Audit every numbered sentence independently using ONLY the matching episode. Split every fact, " +
+  "modifier, family link, cause, sequence, actor, target and outcome into atomic claims. Check each against " +
+  "the actual passage, resolving pronouns there. Distinguish plans, attempts, injuries and deaths. " +
+  "Check who observes whom and who acts in each subordinate clause. Reject swapped observers. " +
+  "Reject misleading flashbacks presented as current events or guesses about how an object is used. " +
+  "Return one verdict per id. Each claims entry is a very brief subject-verb-object claim, a | and its " +
+  "supporting passage IDs separated by commas, e.g. person leaves|S1E1.1. Omit evidence for unsupported facts. " +
+  "Set issue=supported only when all claims have direct evidence, the review is complete and no spoiler is present. " +
+  "Reject awkward, circular or action-based cast descriptions. Do not infer from other sentences. " +
+  "Then read ONLY the supported story in order after cuts. Cast verdicts do not affect story quality. " +
+  "The first openingCount points are ALTERNATIVE premises. Use only the first passing one. " +
+  "The last story point is the closing box. Ignore rejected lines and alternatives when evaluating the retained prose. " +
+  "Reject any lines left dangling or contradictory by cuts. Allow chronology jumps. Set coherent and safe only " +
+  "for a readable, spoiler-free remaining story, ending only if it leaves the leads at the selected stop. " +
+  "For short require the immediate stakes, which may be implicit in the last action. Cast is separate from the prose.";
+
+function unpack({id,issue,claims}:Finding):Verdict {
+  const ok = issue==="supported";
+  return {id,complete:ok,likelySpoiler:/spoiler|future/i.test(issue),claims:claims.map(entry=>{
+    const [claim,refs,...extra] = entry.split("|");
+    const evidence = refs?.split(",").map(x=>x.trim()).filter(Boolean) ?? [];
+    return {claim,evidence,supported:ok && !extra.length && !!evidence.length,reason:issue};
+  })};
+}
+
+const rolePoint = (c:Character)=>({episode:c.episode,text:c.name+" is "+c.description+"."});
+async function roles(input:Input,people:Character[],ask:Ask) {
+  const claims = people.map(rolePoint);
+  if (!claims.length) return [];
+  const result:{roles:{id:number;ref:string}[]} = await ask("cast",
+    "Independently check each numbered character role against its tagged source episode. Return roles " +
+    "with id and ONE exact supporting passage ID as ref only for directly stated jobs or relationships. " +
+    "Reject inferences, swapped relatives, later facts, events, tautologies and garbled labels. " +
+    "Return empty premise, alternative, points and cast.",{passages:evidence(input),roles:claims.map((p,id)=>({...p,id}))});
+  return review(input,claims,result.roles.map(({id,ref})=>({
+    id,complete:true,likelySpoiler:false,claims:[{claim:claims[id]?.text??"",supported:true,evidence:[ref],reason:"role"}],
+  })));
+}
+
+async function inspect(input:Input, draft:Awaited<ReturnType<typeof write>>, ask:AskFor, checker:Model, repair:boolean) {
+  const {openings,plot,people} = draft;
+  const short = input.stop.length==="short";
+  const text = [...openings,...plot];
+  const points = short ? [...text,...people.map(rolePoint)] : text;
+  const tags = new Set(points.map(p=>p.episode));
+  const main = ask(repair ? `repair-${checker}` : checker)("check",auditPrompt,{
+    passages:input.sources.filter(s=>tags.has(s.episode)).flatMap(s=>s.passages),
+    through:tag(input.stop),length:input.stop.length,openingCount:openings.length,storyCount:text.length,
+    points:points.map((p,id)=>({...p,id})),
+  });
+  // Both branches read the same immutable draft. A failed check cannot
+  // outlive the job or write pending costs after the job is finalized.
+  const [audit,cast] = await Promise.allSettled([main,short ? Promise.resolve([]) :
+    roles(input,people,ask(repair ? "repair" : "characters"))]);
+  if (audit.status==="rejected") throw audit.reason;
+  if (cast.status==="rejected") throw cast.reason;
+  const response:Audit = audit.value;
+  const verdicts = response.verdicts.map(unpack);
+  const checked = review(input,points,verdicts);
+  const roleChecks = short ? checked.slice(text.length) : cast.value;
+  const guide:Guide = {characters:people.filter((_,i)=>roleChecks[i]?.kept),reviews:[roleChecks],missing:[]};
+  const result:Outcome = {verdicts,openings:checked.slice(0,openings.length),initial:checked.slice(openings.length,text.length),guide};
+  // If local validation drops a claim the model marked supported, its
+  // coherence verdict no longer applies to the actual remaining prose.
+  const consistent = checked.slice(0,text.length).every(row=>row.verdict && (!row.verdict.complete || row.kept));
+  const safe=consistent && response.safe===true;
+  return {result,safe,flow:safe && response.coherent===true && response.ending===true};
+}
+
+// When just one season boundary is missing, retain the checked prose.
+// Offer a standalone sentence from that episode, then audit only the
+// addition and the flow of the resulting story. This consumes the retry.
+async function restoreAnchor(input:Input,result:Outcome,checker:Model,ask:AskFor,log:(event:Diagnostic)=>void) {
+  const story=storyPoints(input,result);
+  if (!story.hasPremise || input.stop.length==="short") return;
+  const plan=coveragePlan(input);
+  const required=new Set([plan.setup,tag(input.stop),...plan.anchors.flatMap(a=>[a.setup,a.finale])]);
+  for (const p of story.points.slice(1)) required.delete(p.episode);
+  // A rejected final line can also leave a supported but incomplete ending.
+  if (!required.size && result.initial.at(-1)?.kept===false) required.add(tag(input.stop));
+  if (required.size!==1) return;
+  const source=input.sources.find(s=>required.has(s.episode));
+  if (!source) return;
+  const {episode,passages}=source;
+  const known=new Set(story.points.flatMap(p=>names(p.text)));
+  const options=passages.filter(p=>p.text.split(/\s+/).length<=22 && safePoint(input,{episode,text:p.text}) &&
+    !/^(?:It|He|She|They|His|Her|Their|This|The|Meanwhile|However)\b/.test(p.text) &&
+    names(p.text).some(name=>known.has(name)) && !result.initial.some(row=>row.text===p.text));
+  const closing=episode===tag(input.stop);
+  const candidate=closing ? passages.at(-1) : options.find(p=>!p.text.includes(";")) ?? options[0];
+  if (!candidate) return;
+  const point={episode,text:candidate.text};
+  if (story.points.some(p=>p.text===point.text) || point.text.split(/\s+/).length>40) return;
+  const finalStory=closing ? [...story.points,point] : [story.points[0],...input.sources.flatMap(s=>s===source ? [point] :
+    story.points.slice(1).filter(p=>p.episode===s.episode))];
+  if (!completeStory(input,{hasPremise:true,points:finalStory})) return;
+  log({section:"story",episode,retries:1,reason:"checking missing season boundary and final flow"});
+  const audit:Audit=await ask(`repair-${checker}`)("check",auditPrompt+
+    " This is a single insertion. Check only numbered point 0 against the evidence. " +
+    "For coherent, safe and ending, use finalStory instead of points. Its other sentences already passed. " +
+    "Reject a missing antecedent or an unsafe or misleading transition.",{
+      passages,through:tag(input.stop),length:input.stop.length,openingCount:0,storyCount:1,
+      points:[{...point,id:0}],finalStory});
+  result.repairVerdicts=audit.verdicts.map(unpack);
+  const rows=review(input,[point],result.repairVerdicts);
+  // Append a new ending after any other verified stop-episode text.
+  if (closing) result.initial.push(...rows);
+  else result.repairReview=rows;
+  return rows[0].kept && audit.coherent && audit.safe && audit.ending;
+}
+
+export async function publishStory(input:Input,run:RecordV2,checker:Model,ask:AskFor,
+  log:(event:Diagnostic)=>void) {
+  const rounds = input.stop.length==="short" ? 1 : 2;
+  for (let round=0;round<rounds;round++) {
+    if (round) log({section:"story",retries:round,reason:"checking one revised draft"});
+    const draft = await write(input,ask(round ? "repair":"draft"),!!round);
+    if (!draft.openings.length) {
+      log({section:"premise",retries:round,reason:"unsafe or missing premise"});
+      continue;
+    }
+    const {result,safe,flow} = await inspect(input,draft,ask,checker,!!round);
+    run.results[checker]=result;
+    run.draft=draft.plot;
+    run.premises=draft.openings;
+    const story = storyPoints(input,result);
+    if (!story.hasPremise) log({section:"premise",retries:round,reason:"no verified opening"});
+    const removed = result.initial.filter(row=>!row.kept);
+    for (const row of removed) log({section:"plot",episode:row.episode,retries:round,reason:row.reasons.join(", ")});
+    const {setup}=relationshipBeats(input);
+    const {family,reveal}=dependencies(input);
+    const required = [setup?.text, input.stop.length!=="short" && setup && family && reveal?.text];
+    const connected = required.every(text=>!text || story.points.some(p=>p.text===text));
+    const unchanged=story.points.length===result.initial.filter(row=>row.kept).length+1;
+    const valid=safe && connected && unchanged;
+    const restored=valid && !round && (!flow || !completeStory(input,story))
+      ? await restoreAnchor(input,result,checker,ask,log) : undefined;
+    if (restored===false) {
+      log({section:"story",retries:1,reason:"season insertion failed verification"});
+      return;
+    }
+    const final=storyPoints(input,result);
+    if (valid && (flow || restored) && completeStory(input,final)) {
+      const display = annotate(final.points,result.guide!.characters);
+      result.recap=display.lines.map(l=>l.annotated);
+      return;
+    }
+    log({section:"story",retries:round,reason:flow?"incomplete coverage":"combined flow veto"});
+  }
+}

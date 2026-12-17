@@ -93,7 +93,7 @@ export async function reserve(db: PoolClient, key: string, visitor: string, ip: 
 export async function recordCost(db: Reader, id: string, usd: number, status: "pending" | "complete" | "failed") {
   await db.query(`insert into lasttime.costs(id, cache_key, created, usd, status)
     select id, cache_key, created, $2, $3 from lasttime.reservations where id=$1
-    on conflict (id) do update set usd=excluded.usd, status=excluded.status`, [id, usd, status]);
+    on conflict (id) do update set usd=greatest(lasttime.costs.usd,excluded.usd), status=excluded.status`, [id, usd, status]);
 }
 
 export async function finish(db: PoolClient, id: string, usd: number, document?: { recap: Recap },

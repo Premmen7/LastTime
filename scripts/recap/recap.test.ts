@@ -11,10 +11,170 @@ import { completeStory, evaluate, evaluatePlot, fresh, storyPoints, verifyStory 
 import { annotate, identify, introduce, inventory } from "./characters";
 import { suite } from "./suite";
 import { recapDocument } from "../../src/lib/recap-service";
+import { groundPoint, publishStory, selectBeats } from "./story";
+import { storyRequest } from "./engine";
+import { isRole } from "./characters";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const verdict = (id: number, evidence: string[]): Verdict => ({
   id, complete: true, likelySpoiler: false, claims: [{ claim: "test", supported: true, evidence, reason: "Fixture" }],
+});
+
+test("the Haiku cache prefix is stable and costs include reads and writes",()=>{
+  const passages=[{id:"S1E1.1",text:"Mark works."}];
+  const draft=storyRequest("generate","draft",{passages,through:"S1E1"},"standard");
+  const roles=storyRequest("cast","verify",{passages,roles:[]},"standard");
+  assert.deepEqual(draft.messages[0].content[0],roles.messages[0].content[0]);
+  assert.deepEqual(draft.output_config,roles.output_config);
+  assert.equal(roles.messages[0].content[0].cache_control?.type,"ephemeral");
+  const usage={input_tokens:1000,output_tokens:500,cache_creation_input_tokens:2000,cache_read_input_tokens:1000};
+  assert.equal(cost(usage,sonnet),0.0121);
+  assert.equal(cost(usage,model),0.00061);
+});
+
+test("new stories exclude future evidence and run at most one combined repair",async()=>{
+  for (const length of ["short","standard","detailed"] as const) {
+    const data = await loadShow(root,"Severance");
+    data.episodes[2].sources.wikipedia.text="Zorvia enters the forbidden room.";
+    const input=prepare(data,{show:"Severance",season:1,episode:2,length});
+    const run=fresh(input);
+    const calls:string[]=[];
+    const ask:Ask=async(stage,system,payload)=>{
+      calls.push(stage);
+      assert.doesNotMatch(JSON.stringify([system,payload]),/Zorvia|forbidden room|S1E3/);
+      if(stage==="generate") return {premise:"Mark works at Lumon.",alternative:"",points:[
+        {episode:"S1E1.1",text:"Mark arrives."},{episode:"S1E2",text:"Mark waits."},
+        {episode:"S1E2",text:"Mark leaves."},{episode:"S1E3",text:"Zorvia comes."},
+        {episode:"S1E2",text:"Zorvia waits."}],
+        cast:[{name:"Mark",episode:"S1E1",aliases:["Mark Scout"],description:"a Lumon employee"}]};
+      if(stage==="cast") return {roles:[{id:0,ref:"S1E1.1"}]};
+      const {points}=payload as {points:{id:number;episode:string}[]};
+      return {verdicts:points.map(p=>({id:p.id,claims:["Mark acts|"+p.episode+".1"],issue:"supported"})),
+        coherent:false,safe:true,ending:true};
+    };
+    await publishStory(input,run,sonnet,()=>ask,()=>{});
+    assert.equal(run.results[sonnet]?.recap,undefined);
+    assert.deepEqual(calls,length==="short" ? ["generate","check"] :
+      ["generate","check","cast","generate","check","cast"]);
+  }
+});
+
+test("short publishes only checked story and roles in two calls, with the partnership before Tuco",async()=>{
+  const q={slug:"breaking-bad",season:2,episode:2,length:"short" as const};
+  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
+  const run=fresh(input);
+  const calls:string[]=[];
+  const ask:Ask=async(stage,_system,payload)=>{
+    calls.push(stage);
+    if(stage==="generate") return {premise:"Walt starts cooking.",alternative:"",points:[
+      {episode:"S1E1",text:"Walt proposes a partnership."},
+      {episode:"S2E2",text:"Tuco attacks Jesse."},
+      {episode:"S2E2",text:"Jesse shoots Tuco."},
+      {episode:"S2E2",text:"An unverified detail."},
+      {episode:"S2E2",text:"Walt and Jesse run into the desert."}],
+      cast:[{name:"Tuco",episode:"S2E2",aliases:[],description:"a school teacher"}]};
+    const {points}=payload as {points:{id:number;episode:string;text:string}[]};
+    return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],
+      issue:/unverified|school teacher/.test(p.text) ? "unsupported" : "supported"})),
+      coherent:true,safe:true,ending:true};
+  };
+  await publishStory(input,run,sonnet,()=>ask,()=>{});
+  const {recap}=recapDocument(q,input,run);
+  assert.deepEqual(calls,["generate","check"]);
+  assert.doesNotMatch(recap.premise!.text,/cook/);
+  assert.match(recap.lines[0].text,/teams up with Jesse Pinkman/);
+  assert.equal(recap.lines[0].introductions[0].description,"Walt's former student");
+  assert.doesNotMatch(JSON.stringify(recap),/unverified|school teacher/);
+});
+
+test("the marriage and photo reveal are anchored only with available evidence",async()=>{
+  const show=await loadShow(root,"Severance");
+  for (const episode of [8,9]) {
+    const input=prepare(show,{show:"Severance",season:1,episode,length:"standard"});
+    const beats=selectBeats(input,[],[]);
+    if(episode===8) assert.deepEqual(beats,[]);
+    else {
+      assert.match(beats[0].text,/wife Gemma/);
+      assert.match(beats[1].text,/Ms. Casey to be Gemma/);
+      assert.equal(beats[1].episode,"S1E9");
+    }
+  }
+});
+
+test("a short cited passage preserves the observer and the subject of an action before checking",async()=>{
+  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:2,episode:2,length:"standard"});
+  const end=groundPoint(input,{episode:"S2E2.10",text:"Walt and Jesse flee as Hank watches."});
+  assert.match(end.text,/^Seeing Hank from a distance, Walt and Jesse/);
+  const order=groundPoint(input,{episode:"S2E1.10",text:"Tuco orders Walt into the car after finding Jesse held at gunpoint."});
+  assert.equal(order.text,"Tuco orders Walt to get in the car and they drive away.");
+  assert.equal(order.episode,"S2E1");
+  const outside={episode:"S2E3.1",text:"Walt and Jesse leave while Hank watches."};
+  assert.equal(groundPoint(input,outside),outside);
+});
+
+test("one missing season boundary gets only one local audit with the whole retained story",async()=>{
+  const q={slug:"breaking-bad",season:2,episode:2,length:"standard" as const};
+  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
+  for(const accept of [true,false]){
+    const run=fresh(input);
+    const calls:string[]=[];
+    const ask:Ask=async(stage,_system,payload)=>{
+      calls.push(stage);
+      if(stage==="generate") return {premise:"Walt starts cooking.",alternative:"",points:[
+        {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
+        {episode:"S2E2",text:"Jesse shoots Tuco."},
+        {episode:"S2E2",text:"Walt and Jesse run into the desert."}],cast:[]};
+      if(stage==="cast") return {roles:[]};
+      const {points,passages,finalStory}=payload as {points:{id:number;episode:string}[];passages:{id:string}[];finalStory?:unknown[]};
+      if(finalStory) {
+        assert.equal(finalStory.length,6);
+        assert.equal(points.length,1);
+        assert.equal(points[0].episode,"S1E7");
+        assert.ok(passages.every(p=>p.id.startsWith("S1E7.")));
+      }
+      return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],issue:"supported"})),
+        coherent:!finalStory || accept,safe:true,ending:true};
+    };
+    await publishStory(input,run,sonnet,()=>ask,()=>{});
+    assert.deepEqual(calls,["generate","check","cast","check"]);
+    assert.equal(!!run.results[sonnet]!.recap,accept);
+    if(accept) assert.ok(recapDocument(q,input,run).recap.lines.some(row=>row.tag==="S1E7"));
+  }
+});
+
+test("a rejected ending gets a checked replacement after the last supported event",async()=>{
+  const q={slug:"breaking-bad",season:2,episode:2,length:"standard" as const};
+  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
+  const run=fresh(input);
+  const calls:string[]=[];
+  const ask:Ask=async(stage,_system,payload)=>{
+    calls.push(stage);
+    if(stage==="generate") return {premise:"",alternative:"",points:[
+      {episode:"S1E7",text:"Walt and Jesse steal methylamine."},
+      {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
+      {episode:"S2E2",text:"Jesse shoots Tuco."},
+      {episode:"S2E2",text:"Unverified ending."}],cast:[]};
+    if(stage==="cast") return {roles:[]};
+    const {points,finalStory}=payload as {points:{id:number;episode:string;text:string}[];finalStory?:unknown[]};
+    if (finalStory) assert.doesNotMatch(JSON.stringify(finalStory),/Unverified/);
+    return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],
+      issue:p.text.includes("Unverified")?"unsupported":"supported"})),
+      coherent:true,safe:true,ending:!!finalStory};
+  };
+  await publishStory(input,run,sonnet,()=>ask,()=>{});
+  const {recap}=recapDocument(q,input,run);
+  assert.deepEqual(calls,["generate","check","cast","check"]);
+  assert.equal(recap.lines.at(-2)!.text,"Jesse shoots Tuco.");
+  assert.equal(recap.lines.at(-1)!.text,input.sources.at(-1)!.passages.at(-1)!.text);
+});
+
+test("role popovers span the full first name and avoid event descriptions",()=>{
+  const walt={name:"Walt",aliases:["Walter White"],episode:"S1E1",first:"S1E1",description:"a chemistry teacher"};
+  const result=annotate([{episode:"S1E1",text:"Walt White meets Jesse. Walter White leaves."}],[walt]);
+  assert.deepEqual(result.lines[0].introductions.map(c=>c.name),["Walt White"]);
+  assert.ok(isRole("Walt's partner"));
+  assert.ok(!isRole("the person who meets Jesse"));
+  assert.ok(!isRole("a security chief killed by Reghabi"));
 });
 
 test("recency targets reserve every season, including stops near a season boundary", async () => {

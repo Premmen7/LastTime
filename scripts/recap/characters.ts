@@ -30,6 +30,13 @@ function clearRole(description: string, forms: string[]) {
     role.startsWith(form.toLowerCase()+"'s ")));
 }
 
+// A popover should identify a person without retelling an event. Keep the
+// legacy audit's action-based candidates out of published stories.
+export function isRole(description:string) {
+  return !/\b(?:who|whom|whose|that|which|after|before|during|seen|appears|involved|responsible for|replacement|person|someone|individual|killed|kills|shot|injured|died|dies|murders?|murdered|arrested|attacks?|betrays?|escapes?|meets|helps|reveals?|finds|tries|asks|says|works|goes|visits)\b/i.test(description)
+    && !/[.!?;:]$/.test(description.trim());
+}
+
 // Keep an evidenced spelling for bold text even if its role must be dropped.
 function identity(input: Input, candidate: Candidate): Character | undefined {
   const { episode, description } = candidate;
@@ -128,6 +135,14 @@ export function annotate(plot: Point[], cast: Character[]) {
     canonical.set(c,canonical.get(same!) ?? same!);
   }
   for (const [form,c] of byName) byName.set(form,canonical.get(c)!);
+  // The shorter form may be the only spelling in a role's source even
+  // when the checked prose uses the full name (Walt vs. Walter White).
+  for (const {text} of plot) for (const name of names(text)) {
+    const parts = name.split(" ");
+    if (parts.length!==2 || byName.has(name) || /^(Jr|Sr|II|III)$/.test(parts[1])) continue;
+    const person = byName.get(parts[0]);
+    if (person && [person.name,...person.aliases].some(n=>n.endsWith(" "+parts[1]))) byName.set(name,person);
+  }
   const re = pattern([...byName.keys()]);
   const seen = new Set<Character>();
   const reminder = (c: Character, name = c.name) => ({ name, description:c.description, first:c.first });
