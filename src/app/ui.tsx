@@ -2,6 +2,9 @@ import Link from "next/link";
 import { poster, type Show } from "@/lib/catalog";
 
 const paths = {
+  clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
+  copy: "M9 9h12v12H9zM5 15H3V3h12v2",
+  share: "M12 15V3m-5 5 5-5 5 5M4 13v8h16v-8",
   search: "M20.5 20.5 16 16 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0",
   close: "M6 6l12 12M18 6 6 18",
   back: "M20 12H4m7-7-7 7 7 7",

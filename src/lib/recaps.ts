@@ -57,7 +57,7 @@ export async function runJob(id: string, q: Choice) {
         if (signal.aborted) throw new Error("Time budget exhausted");
         throw error;
       }
-    }, persist, log);
+    }, persist, log, true);
     failure = "verification";
     const document = recapDocument(q,input,run);
     failure = "database";
@@ -65,7 +65,7 @@ export async function runJob(id: string, q: Choice) {
     console.info("recap complete",{id,stage,usd,retries:retries()});
   } catch (error) {
     if (safeReason(error) === "Time budget exhausted") failure = "timeout";
-    const reason = failure === "verification" ? "fewer than 3 verified plot sentences" : safeReason(error);
+    const reason = failure === "verification" ? "incomplete verified story" : safeReason(error);
     const count = retries();
     events.push({section:stage,retries:0,reason:failure + ": " + reason});
     console.error("recap failed",{id,stage,failure,reason,usd,retries:count});

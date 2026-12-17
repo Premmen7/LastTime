@@ -18,12 +18,21 @@ function occurrences(input: Input, name: string) {
   return input.sources.filter(s => s.passages.some(p => p.text.search(re) !== -1));
 }
 
-// The model selects people and proposes roles. Only the ordered, filtered plot
-// evidence determines the first source mention. Never use the all-episode index here.
-export function identify(input: Input, candidate: Candidate): Character | undefined {
+// Reject circular definitions and clipped noun strings even if the
+// underlying relationship is supported. The checker also reviews fluency.
+function clearRole(description: string, forms: string[]) {
+  const words = description.trim().split(/\s+/);
+  if (words.length < 2 || words.length > 12 || /\b(?:unknown|unnamed|character named|person named|someone|not covered)\b/i.test(description) ||
+      /\b(?:in|during|for) [a-z]+ (?:attempt|incident|situation|event)$/u.test(description) ||
+      /\b(\w+)\s+\1\b|\b(?:of|to|the|a|an|in|with|and|who|for|by)$|[{}<>]/i.test(description)) return false;
+  const role = description.trim().replace(/^(?:a|an|the)\s+/i,"").replaceAll("’","'").toLowerCase();
+  return !forms.some(form => form && (role === form.toLowerCase() ||
+    role.startsWith(form.toLowerCase()+"'s ")));
+}
+
+// Keep an evidenced spelling for bold text even if its role must be dropped.
+function identity(input: Input, candidate: Candidate): Character | undefined {
   const { episode, description } = candidate;
-  if (!description.trim() || description.length > 110 ||
-      hints(description) || input.laterNames(description).length) return;
   const forms = [...new Set([candidate.name, ...candidate.aliases])].filter(a => a.trim() &&
     !hints(a) && !input.laterNames(a).length && occurrences(input, a).length);
   // Check the exact form used by the supporting passage, e.g. Walter Jr.
@@ -34,6 +43,13 @@ export function identify(input: Input, candidate: Candidate): Character | undefi
   const re = pattern([name, ...aliases]);
   const first = input.sources.find(s => s.passages.some(p => p.text.search(re) >= 0))!;
   return { name, aliases, episode, description, first: first.episode };
+}
+
+export function identify(input: Input, candidate: Candidate): Character | undefined {
+  const { description } = candidate;
+  if (!clearRole(description,[candidate.name,...candidate.aliases]) || description.length > 110 ||
+      hints(description) || input.laterNames(description).length) return;
+  return identity(input,candidate);
 }
 
 // Use individual tokens for the inventory. Multiword names and titles are
@@ -56,13 +72,15 @@ export async function introduce(input: Input, plot: Point[], ask: Ask): Promise<
       "Account for EVERY candidate token in both lists, including minor characters named in older plot lines. ";
   const response = await ask("cast", boundary + task +
     "Put only non-character tokens (places, objects, ordinary words, organizations) in nonPeople. " +
+    "Rank by importance to the current story, leads and recent major characters first. " +
+    "Never produce circular labels or awkward compressed fragments. Use plain English. " +
     "One entry per person. Use the exact short name in the recap " +
     "or source. Give aliases only for explicit alternative names of that same person in the passages (including full names). " +
     "Distinguish relatives with similar names. Never use a shared surname alone as an alias. " +
     "Description is a short noun phrase of 2–8 words that completes 'NAME is ...', no period. Prefer an occupation, " +
     "relationship or distinctive role at introduction. Avoid plot spoilers, later revelations, or endings. " +
     "When no job or relationship is given, identify them by a specific action, e.g. 'the witness who called for help'. " +
-    "Use the earliest clear evidence. Set episode to the ONE episode (e.g. S1E3) supporting the whole identification " +
+    "Use the earliest clear evidence. Set episode to the ONE episode supporting the whole identification " +
     "and containing that exact name. Do not guess. For characters named in the recap only, give an alternate " +
     "description and alternateEpisode in the same response. Use a simple explicit action from a source sentence " +
     "where the person is the named subject, e.g. 'the person who calls the police'. No inferred roles. " +
@@ -90,7 +108,8 @@ export async function introduce(input: Input, plot: Point[], ask: Ask): Promise<
   // A rejected role must not erase the first mention from an already
   // verified sentence. Keep spelling only, never the rejected description.
   const known = new Set(characters.flatMap(c => [c.name,...c.aliases]));
-  const namesOnly = candidates.filter(c => ![c.name,...c.aliases].some(n=>known.has(n)))
+  const namesOnly = draft.map(c=>identity(input,c)).filter((c): c is Character =>
+    !!c && ![c.name,...c.aliases].some(n=>known.has(n)))
     .map(c=>({...c,description:""}));
   return { characters, reviews: [results], missing, namesOnly };
 }
@@ -99,6 +118,16 @@ export function annotate(plot: Point[], cast: Character[]) {
   const byName = new Map<string, Character>();
   for (const c of cast) for (const alias of c.aliases) byName.set(alias, c);
   for (const c of cast) byName.set(c.name, c);
+  // Different entries may use an alias as the canonical name. Share one
+  // identity for explicit matches, without guessing from family surnames.
+  const canonical = new Map<Character,Character>();
+  for (const c of cast) {
+    const same = cast.find(other=>other===c || other.name===c.name ||
+      other.aliases.includes(c.name) || c.aliases.includes(other.name) ||
+      other.aliases.some(alias=>c.aliases.includes(alias)));
+    canonical.set(c,canonical.get(same!) ?? same!);
+  }
+  for (const [form,c] of byName) byName.set(form,canonical.get(c)!);
   const re = pattern([...byName.keys()]);
   const seen = new Set<Character>();
   const reminder = (c: Character, name = c.name) => ({ name, description:c.description, first:c.first });
@@ -114,6 +143,6 @@ export function annotate(plot: Point[], cast: Character[]) {
     }) : text;
     return {tag: episode, text, annotated, introductions};
   });
-  const others = cast.filter(c => c.description && !seen.has(c)).map(c => reminder(c));
+  const others = cast.filter(c => canonical.get(c)===c && c.description && !seen.has(c)).map(c => reminder(c));
   return { lines, others };
 }

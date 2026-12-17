@@ -12,7 +12,7 @@ const reply = (body: unknown, code: number, headers = {}) =>
 const pending = (job: string, stage: Progress) => reply({job,stage,pending:true},202);
 const errorText: Record<Failure,string> = {
   timeout: "This recap took too long. Please try again.",
-  verification: "We could verify fewer than three plot sentences for this recap.",
+  verification: "We couldn’t verify a complete recap through this episode. Please try again.",
   database: "The recap database is temporarily unavailable.",
   api: "The writing or fact-checking service didn’t respond successfully.",
   internal: "We couldn’t finish preparing this recap.",

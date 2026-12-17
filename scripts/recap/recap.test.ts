@@ -7,7 +7,7 @@ import type { Probe } from "./probes";
 import { fileURLToPath } from "node:url";
 import { check, coveragePlan, defaultChecker, cost, generate, render, review, seasonOf, model, sonnet, type Ask, type Verdict } from "./engine";
 import { loadShow, names, prepare, tag, type Input } from "./sources";
-import { evaluate, evaluatePlot, fresh, storyPoints } from "./pipeline";
+import { completeStory, evaluate, evaluatePlot, fresh, storyPoints, verifyStory } from "./pipeline";
 import { annotate, identify, introduce, inventory } from "./characters";
 import { suite } from "./suite";
 import { recapDocument } from "../../src/lib/recap-service";
@@ -136,6 +136,97 @@ test("reject missing, duplicate, wrong-episode, incomplete, unsupported and spoi
     assert.throws(() => render(input, checked), /No verified/);
   }
   assert.equal(review(input, [{ ...point, text: "Mark returns next season." }], [yes])[0].kept, false);
+});
+
+test("future data and invented forward references never reach subsequent calls or page props", async () => {
+  const data = await loadShow(root,"Severance");
+  const choice = {slug:"severance",season:1,episode:2,length:"standard"} as const;
+  const later = data.episodes[2];
+  for (const source of Object.values(later.sources)) {
+    source.text = "Zorvia opens the Azure Observatory.";
+    source.url = "https://example.org/FutureSource";
+  }
+  const input = prepare(data,{...choice,show:"Severance"});
+  const run = fresh(input);
+  const calls:string[] = [];
+  const payloads:string[] = [];
+  const ask = (purpose:string):Ask => async (stage,system,payload) => {
+    calls.push(stage);
+    payloads.push(JSON.stringify([system,payload]));
+    if (purpose==="draft") return {premises:["Mark works at Lumon."],points:[
+      {episode:"S1E1",text:"Mark wakes."},{episode:"S1E1",text:"Mark walks."},
+      {episode:"S1E2",text:"Zorvia arrives."},{episode:"S1E3",text:"ForwardDraft."},
+      {episode:"S1E2",text:"Mark returns next season."}]};
+    if (stage==="generate") return {points:[{episode:"S1E2",text:"Mark leaves."}]};
+    if (stage==="flow") return {coherent:true,safe:true,ending:true};
+    if (stage==="cast") return {characters:[
+      {name:"Mark",aliases:["Zorvia"],episode:"S1E1",description:"a Lumon employee"},
+      {name:"Zorvia",aliases:[],episode:"S1E3",description:"a future arrival"}],nonPeople:[]};
+    const {points} = payload as {points:{id:number;episode:string}[]};
+    return {verdicts:points.map(p=>verdict(p.id,[p.episode+".1"]))};
+  };
+  const result = await evaluate(input,run,sonnet,ask,async()=>{},()=>{},true);
+  const {recap} = recapDocument(choice,input,run);
+  assert.deepEqual(calls,["generate","check","generate","check","flow","cast","check"]);
+  assert.doesNotMatch(JSON.stringify([payloads,recap]),/Zorvia|Observatory|FutureSource|ForwardDraft|S1E3|Mark returns next season/);
+  assert.equal(recap.lines.length,3);
+  assert.equal(await verifyStory(input,result,async()=>({coherent:false,safe:true,ending:true})),false);
+  assert.equal(await verifyStory(input,result,async()=>({coherent:true,safe:false,ending:true})),false);
+});
+
+test("publication requires the premise, every season, setup, finale, stop and a bounded short read", async () => {
+  const choice = {show:"Breaking Bad",season:2,episode:2,length:"standard"} as const;
+  const data = await loadShow(root,choice.show);
+  const input = prepare(data,choice);
+  const points = ["S1E1","S1E1","S1E3","S1E7","S2E1","S2E2"].map((episode,i)=>({episode,text:"Walt acts "+i+"."}));
+  assert.ok(completeStory(input,{hasPremise:true,points}));
+  assert.ok(!completeStory(input,{hasPremise:false,points}));
+  for (const skip of [1,3,4,5]) assert.ok(!completeStory(input,{hasPremise:true,points:points.filter((_,i)=>i!==skip)}));
+  assert.ok(!completeStory(input,{hasPremise:true,points:[...points,{episode:"S2E3",text:"More."}]}));
+  const short = prepare(data,{...choice,length:"short"});
+  assert.ok(!completeStory(short,{hasPremise:true,points:points.map(p=>({...p,text:"word ".repeat(18)}))}));
+});
+
+test("a coherence veto deletes only the flagged sentence and rechecks the remaining story", async () => {
+  const input=prepare(await loadShow(root,"Severance"),{show:"Severance",season:1,episode:2,length:"standard"});
+  const rows = ["Mark starts.","Mark waits.","Dangling fragment.","Mark turns.","Mark leaves."]
+    .map((text,i)=>({text,episode:i<3 ? "S1E1" : "S1E2"}));
+  const verdicts=rows.map((p,i)=>verdict(i,[p.episode+".1"]));
+  const [opening,...initial]=review(input,rows,verdicts);
+  const outcome={openings:[opening],initial,verdicts};
+  let calls=0;
+  assert.ok(await verifyStory(input,outcome,async (stage,_prompt,body)=>{
+    assert.equal(stage,"flow");
+    if (++calls===1) return {safe:true,coherent:false,ending:true,remove:[2]};
+    assert.doesNotMatch(JSON.stringify(body),/Dangling fragment/);
+    return {safe:true,coherent:true,ending:true,remove:[]};
+  }));
+  assert.equal(calls,2);
+  assert.doesNotMatch(JSON.stringify(storyPoints(input,outcome)),/Dangling fragment/);
+  assert.equal(await verifyStory(input,{openings:[opening],initial,verdicts},
+    async()=>({safe:false,coherent:true,ending:true,remove:[0]})),false);
+});
+
+test("only exact in-bound passage IDs may be normalized to episode tags",async()=>{
+  const input=prepare(await loadShow(root,"Severance"),{show:"Severance",season:1,episode:2,length:"short"});
+  const draft=await generate(input,async()=>({points:[
+    {episode:"S1E1.1",text:"Mark arrives."},{episode:"S1E3.1",text:"Unexpected."}]}));
+  assert.equal(draft[0].episode,"S1E1");
+  await check(input,draft,async (_stage,_system,body)=>{
+    assert.doesNotMatch(JSON.stringify(body),/S1E3|Unexpected/);
+    return {verdicts:[]};
+  });
+});
+
+test("bad descriptions are dropped and a shared explicit alias only introduces one person", async () => {
+  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:2,episode:2,length:"standard"});
+  const person={name:"Jesse",aliases:["Jesse Pinkman"],episode:"S1E1",description:"a former student"};
+  for (const description of ["Jesse","Jesse's friend","Jesse's friend in recipe attempt","Walt's friend in recipe attempt","a friend of","the the cook"]) {
+    assert.equal(identify(input,{...person,description}),undefined);
+  }
+  const {lines}=annotate([{episode:"S1E1",text:"Jesse Pinkman leaves. Jesse returns."}],
+    [{...person,first:"S1E1"},{...person,name:"Jesse Pinkman",aliases:["Jesse"],first:"S1E1"}]);
+  assert.deepEqual(lines[0].introductions.map(i=>i.name),["Jesse Pinkman"]);
 });
 
 test("per-request pricing changes only above 100K input tokens", () => {
@@ -306,7 +397,7 @@ test("three supported lines survive one-line seasons, a failed stop repair and u
   };
   const result = await evaluate(input,fresh(input),sonnet,ask,async()=>{},e=>events.push(e));
   assert.deepEqual(result.recap,["[S1E1] Mark works.","[S2E1] Mark wakes.","[S2E2] Mark walks."]);
-  assert.equal(repairs,2);
+  assert.equal(repairs,3); // One each for the season, stop and missing premise.
   assert.ok(events.some(e=>e.section==="season-1" && e.retries===1));
   assert.equal(cast,1);
   assert.ok(events.some(e=>e.section==="plot" && e.reason.includes("missing evidence")));

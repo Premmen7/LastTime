@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { database } from "../../src/lib/database";
 import { cached, dailyLimit, digest, finish, recordCost, reportProblem, reserve, status, todayUsage } from "../../src/lib/usage";
-import { shows } from "../../src/lib/catalog";
+import { cacheKey, shows } from "../../src/lib/catalog";
 import type { Audit } from "../audit/collect";
 import { prepare } from "../recap/sources";
 
@@ -29,7 +29,7 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     }
     const db = Object.create(client);
     db.query = (sql: string, params?: unknown[]) => client.query(sql.replaceAll("lasttime.", schema+"."), params);
-    const key = "wednesday-S1E1-short", ip = "192.0.2.10";
+    const key = cacheKey({slug:"wednesday",season:1,episode:1,length:"short"}), ip = "192.0.2.10";
     const slot = await reserve(db, key, "one", ip);
     assert.ok("id" in slot);
     assert.deepEqual(await reserve(db, key, "other", ip), { pending:slot.id });
@@ -38,6 +38,13 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     const recap = {lines:[{tag:"S1E1",text:"Test."}],credits:[]};
     await finish(db, slot.id, 0.023, {recap});
     assert.deepEqual(await status(slot.id,db),{recap});
+    const oldKey = "story-v2-wednesday-S1E1-short";
+    await db.query("insert into lasttime.recaps(cache_key,document) values ($1,$2)",[oldKey,{recap}]);
+    assert.equal(await cached(oldKey, db),undefined);
+    assert.deepEqual([...await cached([oldKey,key],db)],[[key,recap]]);
+    await db.query("update lasttime.reservations set cache_key=$1 where id=$2",[oldKey,slot.id]);
+    assert.equal((await status(slot.id,db))?.recap,undefined);
+    await db.query("update lasttime.reservations set cache_key=$1 where id=$2",[key,slot.id]);
     assert.deepEqual(await cached(key, db), recap);
     assert.deepEqual(await cached([key, "another-length"], db), new Map([[key,recap]]));
     const reads: string[] = [];

@@ -1,13 +1,17 @@
 import { type Choice } from "./catalog";
+import { compactVersion, recapVersion } from "./recap-version";
 import { annotate, type Guide } from "../../scripts/recap/characters";
 import { defaultChecker, model } from "../../scripts/recap/engine";
-import { storyPoints, type RecordV2 } from "../../scripts/recap/pipeline";
+import { completeStory, storyPoints, type RecordV2 } from "../../scripts/recap/pipeline";
 import type { Input } from "../../scripts/recap/sources";
 
 export function recapDocument(q: Choice, input: Input, run: RecordV2) {
   const outcome = run.results[defaultChecker];
-  if (!outcome?.recap || !outcome.guide) throw new Error("Incomplete recap");
-  return { ...q, created: new Date().toISOString(), generator: model, checker: defaultChecker,
+  if (!outcome?.recap || !outcome.guide || q.season!==input.stop.season || q.episode!==input.stop.episode ||
+      q.length!==input.stop.length || !completeStory(input,storyPoints(input,outcome)))
+    throw new Error("Incomplete recap");
+  return { ...q, version:q.length==="short" ? compactVersion : recapVersion,
+    created: new Date().toISOString(), generator: model, checker: defaultChecker,
     calls: run.calls, usd: run.calls.reduce((sum, c) => sum + c.usd, 0),
     recap: storyContent(input,storyPoints(input,outcome),outcome.guide) };
 }
@@ -19,6 +23,8 @@ export function storyContent(input: Input, {points,hasPremise}: ReturnType<typeo
   const used = new Set([...lines.map(l => l.tag), ...characters.flatMap(c => [c.episode, c.first])]);
   const credits = input.sources.filter(s => used.has(s.episode))
     .map(({ provider, url, episode }) => ({ provider, url, episode }));
-  return { premise:hasPremise ? lines[0] : undefined, lines:hasPremise ? lines.slice(1) : lines,
+  const plot = hasPremise ? lines.slice(1) : lines;
+  return { premise:hasPremise ? lines[0] : undefined, lines:plot,
+    skipsSubplots:input.stop.length==="detailed" && input.sources.some(s=>!plot.some(p=>p.tag===s.episode)),
     credits, others: display.others };
 }

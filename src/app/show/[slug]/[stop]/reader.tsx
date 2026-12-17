@@ -61,17 +61,17 @@ function Character({person}: {person: Reminder}) {
     };
   }, [tip]);
   return <>
-    <button ref={button} className="character" aria-expanded={!!tip} aria-describedby={tip ? id : undefined}
+    <button ref={button} className="character" aria-expanded={!!tip} aria-describedby={id}
       onPointerEnter={e => { if (e.pointerType === "mouse") show(); }}
-      onPointerLeave={e => { if (e.pointerType === "mouse") setTip(null); }}
+      onPointerLeave={e => { if (e.pointerType === "mouse" && !e.currentTarget.matches(":focus-visible")) setTip(null); }}
       onFocus={e => { if (e.currentTarget.matches(":focus-visible")) show(); }}
       onBlur={() => setTip(null)} onClick={() => tip ? setTip(null) : show()}>
       <strong>{person.name}</strong>
     </button>
-    {tip && <span id={id} role="tooltip" className="character-tip"
-      style={{left: tip.left, top: tip.top, transform: tip.above ? "translateY(-100%)" : undefined}}>
-      {person.description}<small>First mentioned {person.first}</small>
-    </span>}
+    <span id={id} hidden={!tip} role="tooltip" className="character-tip"
+      style={tip ? {left:tip.left, top:tip.top, transform:tip.above ? "translateY(-100%)" : undefined} : undefined}>
+      {person.description} <small>Earliest mention in available episode summaries · {person.first}</small>
+    </span>
   </>;
 }
 
@@ -89,6 +89,62 @@ function Prose({lines}: {lines: StoryLine[]}) {
   });
 }
 
+function ReadingTools({choice, lines}: {choice: Choice; lines: StoryLine[]}) {
+  const [status, setStatus] = useState("");
+  const [manual, setManual] = useState("");
+  const words = lines.reduce((n,l)=>n+l.text.trim().split(/\s+/).length,0);
+  const seconds = Math.ceil(words / 3); // 180 words/minute, including the final box.
+  const time = seconds < 60 ? seconds+" sec" : Math.floor(seconds/60)+" min"+(seconds%60 ? " "+seconds%60+" sec" : "");
+  async function send(share: boolean) {
+    setStatus("");
+    setManual("");
+    const url = window.location.href;
+    const title = findShow(choice.slug)!.name + " through " + episodeId(choice) + " · LastTime";
+    if (share && navigator.share) {
+      try { await navigator.share({title,url}); return; }
+      catch (error) { if (error instanceof Error && error.name === "AbortError") return; }
+    }
+    const text = share ? url : [title,lines.map(l=>l.text).join(" "), "Sources and credits · "+url].join("\n\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus(share ? "Link copied" : "Recap copied");
+    } catch {
+      setManual(text);
+      setStatus("Select and copy below");
+    }
+  }
+  return <>
+    <div className="reading-tools">
+      <span><Icon name="clock" size={16}/>{time} read</span>
+      <button onClick={()=>send(false)}><Icon name="copy" size={16}/>Copy</button>
+      <button onClick={()=>send(true)}><Icon name="share" size={16}/>Share</button>
+    </div>
+    <div className="copy-status" role="status">{status}</div>
+    {manual && <textarea aria-label="Copy manually" readOnly value={manual} onFocus={e=>e.target.select()}/>}
+  </>;
+}
+
+function Cast({people}: {people: Reminder[]}) {
+  const [expanded,setExpanded] = useState(false);
+  const id = useId();
+  return <details>
+    <summary>Also in the story</summary>
+    <dl className="reminders" id={id}>{people.slice(0,expanded ? undefined : 5).map(c => <div key={c.name}>
+      <dt>{c.name}</dt>{" "}<dd>{c.description}
+        <small>Earliest mention in available episode summaries · {c.first}</small>
+      </dd>
+    </div>)}</dl>
+    {people.length>5 && <button className="cast-more" aria-expanded={expanded} aria-controls={id}
+      onClick={()=>setExpanded(!expanded)}>{expanded ? "Show fewer" : "Show all"}</button>}
+  </details>;
+}
+
+function paragraphs(lines:StoryLine[], detailed:boolean) {
+  const count = detailed ? Math.ceil(lines.length/5) : 1;
+  const size = Math.ceil(lines.length/count);
+  return Array.from({length:count},(_,i)=>lines.slice(i*size,(i+1)*size));
+}
+
 function RecapBody({choice, recap}: {choice: Choice; recap: Recap}) {
   const {premise, lines, others, credits} = recap;
   const all = premise ? [premise, ...lines] : lines;
@@ -101,39 +157,37 @@ function RecapBody({choice, recap}: {choice: Choice; recap: Recap}) {
     groups.get(season)!.push(line);
   }
   return <>
+    <ReadingTools choice={choice} lines={all}/>
     <article aria-label="Recap" className="story">
       {choice.length === "short" ? <p><Prose lines={all.filter(line => line !== highlight)}/></p> : <>
         {premise && <p className="premise"><Prose lines={[premise]}/></p>}
+        {recap.skipsSubplots && <aside className="scope-note">We skip subplots that don&apos;t affect your next episode.</aside>}
         {Array.from(groups, ([season, points]) =>
           <section key={season} className="recap-season">
             <h2>Season {season}</h2>
-            <p><Prose lines={points}/></p>
+            {paragraphs(points,choice.length==="detailed").map((part,i)=>
+              <p key={i}><Prose lines={part}/></p>)}
           </section>)}
       </>}
+      {choice.length!=="short" && !groups.has(String(choice.season)) &&
+        <div className="recap-season"><h2>Season {choice.season}</h2></div>}
       <section className="left-off">
-        <h2><Icon name="bookmark" size={21}/>Where you left off</h2>
+        <h2><Icon name="bookmark" size={21}/>Before your next episode</h2>
         {highlight ? <Prose lines={[highlight]}/> : "No verified summary was available for this episode."}
       </section>
     </article>
     <footer className="sources">
-      {!!others?.length && <details>
-        <summary>Also in the story</summary>
-        <dl className="reminders">{others.map(c => <div key={c.name}>
-          <dt>{c.name}</dt>{" "}<dd>{c.description} <small>First mentioned {c.first}</small></dd>
-        </div>)}</dl>
-      </details>}
+      {!!others?.length && <Cast people={others}/>}
       <details>
         <summary>Episode tags</summary>
         {all.map((line,i) => <p className="tagged" key={i}><b>{line.tag}</b>{line.text}</p>)}
       </details>
       <details><summary>Episode sources</summary>
-        <p>First mentions refer to the earliest available episode summary that names each character.</p>
         {credits.map(c=> <a key={c.episode} href={c.url} target="_blank" rel="noreferrer">
-          {c.episode} · {c.provider==="wikipedia"?"Wikipedia":"Fandom"} ↗</a>)}
+          <b>{c.episode} ↗</b> Opens {c.provider==="wikipedia"?"Wikipedia":"Fandom"}, may contain spoilers past your stop.</a>)}
       </details>
       <p>Episode data from <a href={maze(findShow(choice.slug)!)}>TVmaze</a>. Adapted from {Array.from(new Set(credits.map(c=>c.provider))).map((provider, i)=>
-        <span key={provider}>{i>0?" and ":""}<a href={credits.find(c=>c.provider===provider)!.url}>
-          {provider==="wikipedia"?"Wikipedia":"Fandom"} contributors</a></span>)}. <Link href="/credits">CC BY-SA · Credits</Link></p>
+        <span key={provider}>{i>0?" and ":""}{provider==="wikipedia"?"Wikipedia":"Fandom"} contributors</span>)}. <Link href="/credits">CC BY-SA · Credits</Link></p>
       <Report choice={choice}/>
     </footer>
   </>;
