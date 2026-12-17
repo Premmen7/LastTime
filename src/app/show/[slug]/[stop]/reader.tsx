@@ -36,6 +36,7 @@ function Report({choice}: {choice: Choice}) {
 function Character({person}: {person: Reminder}) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
+  const wrapper = useRef<HTMLSpanElement>(null);
   const [tip, setTip] = useState<{left:number; top:number; above:boolean} | null>(null);
   function show() {
     const rect = button.current!.getBoundingClientRect();
@@ -47,7 +48,7 @@ function Character({person}: {person: Reminder}) {
   useEffect(() => {
     if (!tip) return;
     const close = () => setTip(null);
-    function outside(e: PointerEvent) { if (!button.current?.contains(e.target as Node)) close(); }
+    function outside(e: PointerEvent) { if (!wrapper.current?.contains(e.target as Node)) close(); }
     function escape(e: KeyboardEvent) { if (e.key === "Escape") close(); }
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
@@ -60,19 +61,22 @@ function Character({person}: {person: Reminder}) {
       window.removeEventListener("resize", close);
     };
   }, [tip]);
-  return <>
-    <button ref={button} className="character" aria-expanded={!!tip} aria-describedby={id}
+  return <span ref={wrapper}
+    onPointerLeave={e => { if (e.pointerType === "mouse" && !button.current?.matches(":focus-visible")) setTip(null); }}>
+    <button ref={button} type="button" className="character" aria-expanded={!!tip} aria-controls={id} aria-describedby={id}
       onPointerEnter={e => { if (e.pointerType === "mouse") show(); }}
-      onPointerLeave={e => { if (e.pointerType === "mouse" && !e.currentTarget.matches(":focus-visible")) setTip(null); }}
       onFocus={e => { if (e.currentTarget.matches(":focus-visible")) show(); }}
-      onBlur={() => setTip(null)} onClick={() => tip ? setTip(null) : show()}>
+      onBlur={() => setTip(null)} onClick={e => {
+        if (tip && (e.detail===0 || !e.currentTarget.matches(":hover"))) setTip(null);
+        else show();
+      }}>
       <strong>{person.name}</strong>
     </button>
-    <span id={id} hidden={!tip} role="tooltip" className="character-tip"
+    <span id={id} hidden={!tip} role="tooltip" className="character-tip" data-above={tip?.above}
       style={tip ? {left:tip.left, top:tip.top, transform:tip.above ? "translateY(-100%)" : undefined} : undefined}>
       {person.description} <small>Earliest mention in available episode summaries · {person.first}</small>
     </span>
-  </>;
+  </span>;
 }
 
 // Render slices of the checked sentence, preserving punctuation and possessives.
@@ -278,7 +282,16 @@ export default function RecapTabs({choice, saved}: {choice: Choice; saved: Copie
     <div className="lengths" role="group" aria-label="Recap length">
       {(Object.keys(sizes) as Size[]).map(id => {
         const href = path + (id === "standard" ? "" : "?length=" + id);
-        return <a key={id} href={href} aria-current={length===id?"page":undefined}
+        return <a key={id} href={href} aria-controls="recap-content"
+          onKeyDown={event=>{
+            if(event.key===" ") {event.preventDefault(); event.currentTarget.click(); return;}
+            if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
+            event.preventDefault();
+            const links=Array.from(event.currentTarget.parentElement!.querySelectorAll("a"));
+            const next=links.indexOf(event.currentTarget)+(event.key==="ArrowLeft"?-1:1);
+            links[event.key==="Home"?0:event.key==="End"?links.length-1:(next+links.length)%links.length].focus();
+          }}
+          aria-current={length===id?"page":undefined}
           onClick={event => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
             event.preventDefault();
@@ -287,7 +300,10 @@ export default function RecapTabs({choice, saved}: {choice: Choice; saved: Copie
           }}>{sizes[id]}</a>;
       })}
     </div>
+    <span className="sr-only" role="status" aria-atomic="true">{sizes[length]} recap {current ? "ready" : "selected"}</span>
+    <div id="recap-content">
     {current ? <RecapBody key={length} choice={selected} recap={current}/>
       : <Reader key={length} choice={selected} onReady={remember}/>}
+    </div>
   </>;
 }

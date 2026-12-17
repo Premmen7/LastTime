@@ -4,7 +4,7 @@ import Link from "next/link";
 import { type Show } from "@/lib/catalog";
 import { Icon, Poster } from "./ui";
 
-const normalize = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+import { searchShows } from "@/lib/search";
 
 export default function Library({ items }: { items: (Show & { seasons: number })[] }) {
   const [query, setQuery] = useState("");
@@ -19,7 +19,8 @@ export default function Library({ items }: { items: (Show & { seasons: number })
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
   }, []);
-  const matches = items.filter(item => normalize(item.name).includes(normalize(query)));
+  const {matches,suggestions}=searchShows(items,query);
+  const label = `Search ${items.length} shows`;
   return <>
     <section className="hero">
       <div className="intro">
@@ -27,7 +28,7 @@ export default function Library({ items }: { items: (Show & { seasons: number })
         <p>Spoiler-safe TV recaps, right up to the episode you watched.</p>
         <div className="search" role="search">
           <Icon name="search" size={23}/>
-          <input type="search" placeholder="Search for a show" aria-label="Search for a show" ref={input}
+          <input type="search" placeholder={label} aria-label={label} ref={input}
             value={query} onChange={e=>setQuery(e.target.value)} autoComplete="off"
             onKeyDown={e=>{if(e.key==="Enter" && matches.length===1) document.getElementById("first-show")?.click();}}/>
           {query ? <button onClick={()=>{setQuery(""); input.current?.focus();}} aria-label="Clear search"><Icon name="close"/></button> : <kbd>/</kbd>}
@@ -37,7 +38,7 @@ export default function Library({ items }: { items: (Show & { seasons: number })
     </section>
     <section className="library">
       <div className="toolbar">
-        <h2 aria-live="polite">{query.trim() ? "Search results" : "All shows"} <span>{matches.length}</span></h2>
+        <h2 aria-live="polite">{query.trim() ? "Search results" : "Starter catalogue"} <span>{matches.length}</span></h2>
         <div className="views">
           <button aria-label="Grid view" aria-pressed={!list} onClick={()=>setList(false)}><Icon name="grid" size={17}/></button>
           <button aria-label="List view" aria-pressed={list} onClick={()=>setList(true)}><Icon name="list" size={19}/></button>
@@ -49,7 +50,11 @@ export default function Library({ items }: { items: (Show & { seasons: number })
           <div className="caption"><h3>{show.name}</h3><p>{show.year}<i/> {show.seasons} {show.seasons===1 ? "season" : "seasons"}</p></div>
           <Icon name="arrow"/>
         </Link>
-      )}</div> : <div className="empty"><p>No shows match “{query}”.</p><button onClick={()=>setQuery("")}>Show all {items.length}</button></div>}
+      )}</div> : <div className="empty"><p>No shows match “{query}”.</p>
+        <p>Try one of these shows</p>
+        <ul className="suggestions">{suggestions.map(show=>
+          <li key={show.slug}><Link href={"/show/"+show.slug}>{show.name}</Link></li>)}</ul>
+        <button onClick={()=>{setQuery(""); input.current?.focus();}}>Show all {items.length}</button></div>}
     </section>
   </>;
 }

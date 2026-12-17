@@ -29,7 +29,8 @@ export default async function RecapPage({ params, searchParams }: Props) {
     <Back href={showPath(where)}>Change episode</Back>
     <div className="recap-head">
       <Poster show={show}/>
-      <div><p className="kicker">Your recap</p><h1>{show.name}</h1>
+      <div><h1>{show.name}</h1>
+        <p className="ai-label">AI-written recap</p>
         <p>Through S{ep.season}E{ep.episode} <i/> {ep.title}</p></div>
     </div>
     <RecapTabs key={slug+stop+length} choice={{ ...where, length: length as Size }} saved={saved}/>

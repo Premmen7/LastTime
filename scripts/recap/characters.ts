@@ -2,7 +2,7 @@ import { boundary, check, review, type Ask, type Point, type Review } from "./en
 import { hints, names, tag, type Input } from "./sources";
 
 type Candidate = { name: string; aliases: string[]; description: string; episode: string };
-export type Character = Candidate & { first: string };
+export type Character = Candidate & { first: string; ownerPronoun?: string };
 export type Guide = { characters: Character[]; reviews: Review[]; missing: string[]; namesOnly?: Character[] };
 
 function pattern(names: string[]) {
@@ -56,7 +56,17 @@ export function identify(input: Input, candidate: Candidate): Character | undefi
   const { description } = candidate;
   if (!clearRole(description,[candidate.name,...candidate.aliases]) || description.length > 110 ||
       hints(description) || input.laterNames(description).length) return;
-  return identity(input,candidate);
+  const character=identity(input,candidate);
+  const owner=description.match(/^(.+?)['’]s /)?.[1];
+  if(character && owner) {
+    const pronouns=new Set<string>();
+    for(const source of input.sources) for(const {text} of source.passages) {
+      const phrase=text.split(owner+" and ")[1]?.match(/^(his|her|their) /);
+      if(phrase) pronouns.add(phrase[1]);
+    }
+    if(pronouns.size===1) character.ownerPronoun=[...pronouns][0];
+  }
+  return character;
 }
 
 // Use individual tokens for the inventory. Multiword names and titles are
@@ -163,25 +173,25 @@ export function annotate(plot: Point[], cast: Character[]) {
   return { lines, others };
 }
 
-// A literal occupational title immediately followed by a full name is
+// A literal occupational title immediately followed by a name is
 // usable even if the cast pass missed the person. Never infer a surname
 // or assign the same first name to two different people.
 export function explicitJobs(input:Input,points:Point[],cast:Character[]) {
   const matches=new Map<string,Character>();
   const ambiguous=new Set<string>();
   const known=new Set(cast.flatMap(c=>[c.name,...c.aliases]));
-  const words=inventory(input,points).inRecap;
+  const words=new Set(points.flatMap(p=>names(p.text)));
   for(const source of input.sources) for(const {text} of source.passages) {
-    for(const hit of text.matchAll(/\b(lawyer|attorney|doctor|detective|officer|nurse|teacher|counselor|professor|investigator|agent|journalist),? (\p{Lu}\p{Ll}+) (\p{Lu}\p{Ll}+)\b/gu)) {
+    for(const hit of text.matchAll(/\b(lawyer|attorney|doctor|detective|officer|nurse|teacher|counselor|professor|(?:private )?investigator|agent|journalist|lab assistant|henchman|drug lord|drug kingpin|meth distributor|security chief)(?: and cleaner)?(?: named|,)? (\p{Lu}\p{Ll}+)(?: (\p{Lu}\p{Ll}+))?\b/gu)) {
       const [,role,first,last]=hit;
-      const name=first+" "+last;
-      if(!words.includes(first) || known.has(first) || known.has(name)) continue;
+      const name=last ? first+" "+last : first;
+      if(!words.has(first) || known.has(first) || known.has(name)) continue;
       const description=(/^[aeiou]/.test(role)?"an ":"a ")+role;
       const person=identify(input,{name,aliases:[first],description,episode:source.episode});
       if(!person) continue;
       const earlier=matches.get(first);
-      if(earlier && earlier.name!==name) ambiguous.add(first);
-      if(!earlier) matches.set(first,person);
+      if(earlier && earlier.name!==name && earlier.name!==first && name!==first) ambiguous.add(first);
+      if(!earlier || (earlier.name===first && last)) matches.set(first,person);
     }
   }
   return [...matches].filter(([first])=>!ambiguous.has(first)).map(([,person])=>person);

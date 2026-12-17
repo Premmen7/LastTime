@@ -140,6 +140,7 @@ const draftPrompt =
   "strictly from the last episode, without predictions. " +
   "Use short causal bridges within a sentence when the episode supports them. Introduce a relationship before a death, " +
   "a conflict before retaliation and an investigator before a pursuit. Omit side characters unless their role is documented. " +
+  "Include a short linking event between the setup and the conflict at the stop. Use the same names for the leads. " +
   "Cast: list every named person in the text, leads first, then a few other key participants in the final episodes. " +
   "Give each a distinctive 2–7 word occupation or relationship (noun phrase completing NAME is), never an event, " +
   "action or recap paraphrase. Cite the episode explicitly supporting that role. Include both the full spelling " +
@@ -187,6 +188,8 @@ export function relationships(input:Input,points:Point[]) {
       const c=identify(input,{episode,name,description,aliases:[]});
       if(c) cast.push(c);
     }
+    const investigator=text.match(/(\w+), who sends (?:his|her|their) private investigator and cleaner (\w+)/);
+    if(investigator) add(investigator[2],"a private investigator");
     const couple=text.match(/^(\w+) and (\w+) have begun a sexual relationship/);
     if (couple && story.includes(couple[2])) {
       add(couple[2],couple[1]+"'s romantic partner");
@@ -208,7 +211,7 @@ async function write(input:Input,ask:Ask,repair:boolean) {
   const plan = coveragePlan(input);
   const short = input.stop.length==="short";
   const draft:Draft = await ask("generate",draftPrompt+
-    (short ? "One compact paragraph. 60–80 words INCLUDING premise. Summarize all earlier seasons together in ONE opening beat. " +
+    (short ? "One compact paragraph. 60–80 words INCLUDING premise. Summarize earlier seasons in ONE opening beat. Then use one short clause connecting the original leads to the conflict at the stop. " +
       "Use 4–5 plot sentences of 9–14 words " +
       "with two from the stop: resolution of the immediate conflict, then the final situation. Maximum six cast." :
       "Use each setup and finale listed in anchors and the current season opening. Cover the key middle turn in each " +
@@ -358,7 +361,7 @@ async function roles(input:Input,people:Character[],ask:Ask,text:Point[]) {
   let result:{cast?:Character[];roles:{id:number;ref:string}[]};
   try {
     result=await ask("cast",instructions+
-    "In cast return at most eight independently verified roles ONLY for listed names without a " +
+    "In cast return independently verified roles for ALL named people in the list without a " +
     "passing role. Use a short noun phrase, exact passage ID in episode and aliases for the same person only. " +
     "Only include explicit roles stated in that passage. Return empty premise, alternative and points.",
     {...payload,names:[...new Set(text.flatMap(p=>names(p.text)))]});

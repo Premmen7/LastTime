@@ -1,3 +1,4 @@
+import { searchShows } from "../../src/lib/search";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { shows, cacheKey, poster } from "../../src/lib/catalog";
@@ -52,4 +53,14 @@ test("20 separate audited shows qualify and only eligible words reach the genera
     assert.ok(input.sources.every(s => s.passages.length > 0 && s.url && s.license.url), show.name);
     assert.ok(cacheKey({slug:show.slug,season:1,episode:1,length:"short"}).endsWith("-S1E1-short"));
   }
+});
+
+test("starter catalogue handles accents, punctuation, typos and close suggestions",()=>{
+  for(const [query,slug] of [["Braking Bad","breaking-bad"],["Shogun","shogun"],
+      ["BREAKIGN-BAD","breaking-bad"],["Queens Gambit","the-queens-gambit"]])
+    assert.equal(searchShows(shows,query).matches[0]?.slug,slug);
+  const miss=searchShows(shows,"Brking Bd");
+  assert.equal(miss.matches.length,0);
+  assert.equal(miss.suggestions[0].slug,"breaking-bad");
+  assert.equal(searchShows(shows,"").matches.length,20);
 });

@@ -223,6 +223,33 @@ test("explicit occupations fill gaps only after the supporting passage",async()=
   }
 });
 
+test("short first mentions restore Mike from in-range evidence and connect the leads to the stop",async()=>{
+  const q={slug:"breaking-bad",season:5,episode:8,length:"short" as const};
+  const data=await loadShow(root,q.slug);
+  const input=prepare(data,{...q,show:q.slug});
+  const points=[
+    {episode:"S1E1",text:"Walter White teaches chemistry."},
+    {episode:"S1E1",text:"Walt and Jesse team up."},
+    {episode:"S5E7",text:"Walt meets Mike."},
+    {episode:"S5E8",text:"Skyler returns."},
+    {episode:"S5E8",text:"Walt talks about Mike."}];
+  const result=compactDocument(q,input,{...q,length:"standard",version:recapVersion,verified:{points,characters:[]}});
+  assert.match(result!.recap.lines[1].text,/Later, Walt meets Mike \(a private investigator\)/);
+  assert.equal(result!.recap.lines.flatMap(l=>l.introductions).filter(c=>c.name==="Mike").length,1);
+  const earlier=prepare(data,{...q,season:2,episode:12,show:q.slug});
+  assert.equal(explicitJobs(earlier,points,[]).some(c=>c.name==="Mike"),false);
+});
+
+test("possessive introductions keep the verified role and avoid repeating the subject",async()=>{
+  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:4,episode:10,length:"standard"});
+  const victor=identify(input,{name:"Victor",aliases:[],episode:"S4E1",description:"Gus's henchman"})!;
+  const points=[{episode:"S4E1",text:"Gus slits Victor's throat."}];
+  const line=storyContent(input,{hasPremise:false,points},{characters:[victor],missing:[],reviews:[]},true).lines[0];
+  assert.equal(line.text,"Gus slits his henchman Victor's throat.");
+  assert.equal(line.introductions[0].description,"Gus's henchman");
+  assert.equal(line.text.slice(line.introductions[0].offset).startsWith("Victor"),true);
+});
+
 test("role popovers span the full first name and avoid event descriptions",()=>{
   const walt={name:"Walt",aliases:["Walter White"],episode:"S1E1",first:"S1E1",description:"a chemistry teacher"};
   const result=annotate([{episode:"S1E1",text:"Walt White meets Jesse. Walter White leaves."}],[walt]);

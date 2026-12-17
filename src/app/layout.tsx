@@ -18,5 +18,6 @@ export default function RootLayout({children}: Readonly<{children: React.ReactNo
   return <html lang="en"><body className={geist.className}>
     <header><div className="wrap bar"><Logo/><nav><Help/><Link href="/credits">Credits</Link></nav></div></header>
     <main className="wrap">{children}</main>
+    <footer className="wrap site-footer"><Link href="/about">About LastTime</Link><Link href="/credits">Credits</Link></footer>
   </body></html>;
 }

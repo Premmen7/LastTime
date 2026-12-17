@@ -36,17 +36,18 @@ export default function Picker({slug, season: startSeason, episode: startEpisode
       })
       .catch(() => { /* Episode numbers and submission still work without titles. */ });
   }
-  return <form onSubmit={e=>{e.preventDefault();router.push(recapPath({slug, season, episode}));}}>
-    <h2>Where did you leave off?</h2>
-    <p>Choose the last episode you finished.</p>
+  const title=titles.find(t=>t.episode===episode)?.title;
+  return <form aria-labelledby="picker-heading" onSubmit={e=>{e.preventDefault();router.push(recapPath({slug, season, episode}));}}>
+    <h2 id="picker-heading">Where did you leave off?</h2>
+    <p id="picker-help">Choose the last episode you finished. Changing the season resets the episode.</p>
     <div className="selects">
       <label>Season
-        <span><select value={season} onChange={e=>select(Number(e.target.value), options.find(o=>o.season===Number(e.target.value))!.episode)}>
+        <span><select aria-describedby="picker-help" value={season} onChange={e=>select(Number(e.target.value), options.find(o=>o.season===Number(e.target.value))!.episode)}>
           {[...new Set(options.map(o=>o.season))].map(s=><option value={s} key={s}>Season {s}</option>)}
         </select><Icon name="down" size={17}/></span>
       </label>
       <label>Episode
-        <span><select value={episode} onChange={e=>select(season, Number(e.target.value))}>
+        <span><select aria-describedby="picker-scope" value={episode} onChange={e=>select(season, Number(e.target.value))}>
           {options.filter(o=>o.season===season).map(o=>{
             const title = o.episode <= episode && titles.find(t=>t.episode===o.episode)?.title;
             return <option key={o.episode} value={o.episode}>Episode {o.episode}{title ? " · "+title : ""}</option>;
@@ -55,6 +56,7 @@ export default function Picker({slug, season: startSeason, episode: startEpisode
       </label>
     </div>
     <button className="primary">Get my recap <Icon name="arrow"/></button>
-    <small><Icon name="shield" size={16}/> Includes this episode. No later episodes.</small>
+    <p className="sr-only" role="status" aria-atomic="true">Selected season {season}, episode {episode}{title ? ", "+title : ""}</p>
+    <small id="picker-scope"><Icon name="shield" size={16}/> Includes this episode. No later episodes.</small>
   </form>;
 }
