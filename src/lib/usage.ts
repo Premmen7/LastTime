@@ -28,7 +28,7 @@ export async function cached(key: string | string[], db: Reader = database()): P
   const { rows } = await db.query<{ cache_key: string; recap: Recap; verified?:Verified }>(
     "select cache_key, document->'recap' as recap, document->'verified' as verified from lasttime.recaps where cache_key=any($1::text[])",
     [(Array.isArray(key) ? key : [key]).filter(currentKey)]);
-  for(const row of rows) if(row.verified) Object.assign(row.recap,presentSaved(row.verified));
+  for(const row of rows) if(row.verified) Object.assign(row.recap,presentSaved(row.verified,row.cache_key.endsWith('-short')));
   return Array.isArray(key) ? new Map(rows.map(row => [row.cache_key, row.recap])) : rows[0]?.recap;
 }
 

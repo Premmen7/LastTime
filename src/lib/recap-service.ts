@@ -22,7 +22,7 @@ export function recapDocument(q: Choice, input: Input, run: RecordV2) {
 
 export function storyContent(input: Input, {points,hasPremise}: ReturnType<typeof storyPoints>, guide: Guide, inline=false) {
   const { characters } = guide;
-  const display = annotate(points, [...characters,...(guide.namesOnly ?? [])]);
+  const display = displayStory(points,[...characters,...(guide.namesOnly ?? [])],input.stop.length==="short");
   const lines = present(display,inline,characters);
   const used = new Set([...lines.map(l => l.tag), ...characters.flatMap(c => [c.episode, c.first])]);
   const credits = input.sources.filter(s => used.has(s.episode))
@@ -55,7 +55,7 @@ function present(display:ReturnType<typeof annotate>,inline:boolean,characters:C
         const repeated=owner && before.startsWith(owner+" ") && names(before).every(n=>owner.includes(n));
         const subject=characters.find(c=>c.description===description && (c.name===name || c.aliases.includes(name)));
         const shortRole=repeated ? description.slice(owner.length+3) : description;
-        const prefix=repeated ? (subject?.ownerPronoun??"their")+" "+shortRole : description.replace(/^(a|an|the) /i,"");
+        const prefix=repeated ? (subject?.ownerPronoun??"their")+" "+shortRole.replace(/ at (?:the |a ).+$/i,"") : description.replace(/^(a|an|the) /i,"");
         const label=possessive ? (offset ? prefix : prefix[0].toUpperCase()+prefix.slice(1))+" " : " ("+shortRole+")";
         if(possessive) introductions[i].offset+=label.length;
         text=text.slice(0,at)+label+text.slice(at);
@@ -66,8 +66,22 @@ function present(display:ReturnType<typeof annotate>,inline:boolean,characters:C
   });
 }
 
-export function presentSaved(verified:Verified) {
-  const display=annotate(verified.points,verified.characters);
+// Format before calculating offsets. Keep the complete checked sentences
+// in the document, even if the compact view omits a trailing second action.
+function displayStory(points:Verified["points"],characters:Character[],short:boolean) {
+  const cast=characters.map(person=>{
+    const role=person.description.replace(/ (?:replaced|replaces|works|worked|joined|joins) .+$/i,"");
+    return role.split(/\s+/).length>=2 ? {...person,description:role} : person;
+  });
+  const lines=points.map((p,i)=>{
+    if(!short || i!==2 || points.length!==4 || !p.text.startsWith("Later, ")) return p;
+    return {...p,text:p.text.replace(/, and (?:the two|they|he|she) [^,.!?]+[.]$/i,".")};
+  });
+  return annotate(lines,cast);
+}
+
+export function presentSaved(verified:Verified,short=false) {
+  const display=displayStory(verified.points,verified.characters,short);
   const [premise,...lines]=present(display,true,verified.characters);
   return {premise,lines,others:display.others};
 }

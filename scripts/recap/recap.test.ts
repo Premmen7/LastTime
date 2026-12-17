@@ -10,7 +10,7 @@ import { loadShow, names, prepare, tag, type Input } from "./sources";
 import { completeStory, evaluate, evaluatePlot, fresh, storyPoints, verifyStory } from "./pipeline";
 import { annotate, explicitJobs, identify, introduce, inventory } from "./characters";
 import { suite } from "./suite";
-import { compactDocument, recapDocument, storyContent } from "../../src/lib/recap-service";
+import { compactDocument, presentSaved, recapDocument, storyContent } from "../../src/lib/recap-service";
 import { recapVersion } from "../../src/lib/recap-version";
 import { groundPoint, publishStory, relationships, rescueShort, selectBeats } from "./story";
 import { storyRequest } from "./engine";
@@ -279,6 +279,15 @@ test("a saved boundary sentence still needs a new passage and flow verdict",asyn
   await publishStory(input,run,sonnet,()=>ask,()=>{},async episode=>episode===prior.episode?prior:undefined);
   assert.ok(checked);
   assert.equal(run.results[sonnet]?.recap,undefined);
+});
+
+test("saved and fresh introductions keep only the role and compact bridges omit secondary actions",()=>{
+  const points=["Walt teaches.","Walt joins Jesse.","Later, Walt confronts Jesse, and the two fight.","Jesse visits Gale."].map(text=>({text,episode:"S1E1"}));
+  const characters=[{name:"Gale",aliases:[],episode:"S1E1",first:"S1E1",description:"lab assistant replaced Walt's team"}];
+  const short=presentSaved({points,characters},true);
+  assert.equal(short.lines[1].text,"Later, Walt confronts Jesse.");
+  assert.equal(short.lines[2].text,"Jesse visits Gale (lab assistant).");
+  assert.equal(presentSaved({points,characters}).lines[1].text,points[2].text);
 });
 
 test("role popovers span the full first name and avoid event descriptions",()=>{
