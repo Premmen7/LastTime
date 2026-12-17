@@ -1,6 +1,6 @@
 import { type Choice } from "./catalog";
 import { compactVersion, recapVersion } from "./recap-version";
-import { annotate, identify, type Character, type Guide } from "../../scripts/recap/characters";
+import { annotate, explicitJobs, identify, type Character, type Guide } from "../../scripts/recap/characters";
 import { defaultChecker, model } from "../../scripts/recap/engine";
 import { completeStory, storyPoints, type RecordV2 } from "../../scripts/recap/pipeline";
 import { tag, type Input } from "../../scripts/recap/sources";
@@ -10,11 +10,14 @@ export function recapDocument(q: Choice, input: Input, run: RecordV2) {
   if (!outcome?.recap || !outcome.guide || q.season!==input.stop.season || q.episode!==input.stop.episode ||
       q.length!==input.stop.length || !completeStory(input,storyPoints(input,outcome)))
     throw new Error("Incomplete recap");
+  const story=storyPoints(input,outcome);
+  const cast=outcome.guide.characters;
+  const characters=[...cast,...explicitJobs(input,story.points,cast)];
   return { ...q, version:q.length==="short" ? compactVersion : recapVersion,
     created: new Date().toISOString(), generator: model, checker: defaultChecker,
     calls: run.calls, usd: run.calls.reduce((sum, c) => sum + c.usd, 0),
-    verified:{points:storyPoints(input,outcome).points,characters:outcome.guide.characters},
-    recap: storyContent(input,storyPoints(input,outcome),outcome.guide,true) };
+    verified:{points:story.points,characters},
+    recap: storyContent(input,story,{...outcome.guide,characters},true) };
 }
 
 export function storyContent(input: Input, {points,hasPremise}: ReturnType<typeof storyPoints>, guide: Guide, inline=false) {

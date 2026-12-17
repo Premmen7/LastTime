@@ -162,3 +162,27 @@ export function annotate(plot: Point[], cast: Character[]) {
   const others = cast.filter(c => canonical.get(c)===c && c.description && !seen.has(c)).map(c => reminder(c));
   return { lines, others };
 }
+
+// A literal occupational title immediately followed by a full name is
+// usable even if the cast pass missed the person. Never infer a surname
+// or assign the same first name to two different people.
+export function explicitJobs(input:Input,points:Point[],cast:Character[]) {
+  const matches=new Map<string,Character>();
+  const ambiguous=new Set<string>();
+  const known=new Set(cast.flatMap(c=>[c.name,...c.aliases]));
+  const words=inventory(input,points).inRecap;
+  for(const source of input.sources) for(const {text} of source.passages) {
+    for(const hit of text.matchAll(/\b(lawyer|attorney|doctor|detective|officer|nurse|teacher|counselor|professor|investigator|agent|journalist),? (\p{Lu}\p{Ll}+) (\p{Lu}\p{Ll}+)\b/gu)) {
+      const [,role,first,last]=hit;
+      const name=first+" "+last;
+      if(!words.includes(first) || known.has(first) || known.has(name)) continue;
+      const description=(/^[aeiou]/.test(role)?"an ":"a ")+role;
+      const person=identify(input,{name,aliases:[first],description,episode:source.episode});
+      if(!person) continue;
+      const earlier=matches.get(first);
+      if(earlier && earlier.name!==name) ambiguous.add(first);
+      if(!earlier) matches.set(first,person);
+    }
+  }
+  return [...matches].filter(([first])=>!ambiguous.has(first)).map(([,person])=>person);
+}

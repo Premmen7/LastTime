@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { check, coveragePlan, defaultChecker, cost, generate, render, review, seasonOf, model, sonnet, type Ask, type Verdict } from "./engine";
 import { loadShow, names, prepare, tag, type Input } from "./sources";
 import { completeStory, evaluate, evaluatePlot, fresh, storyPoints, verifyStory } from "./pipeline";
-import { annotate, identify, introduce, inventory } from "./characters";
+import { annotate, explicitJobs, identify, introduce, inventory } from "./characters";
 import { suite } from "./suite";
 import { compactDocument, recapDocument, storyContent } from "../../src/lib/recap-service";
 import { recapVersion } from "../../src/lib/recap-version";
@@ -210,6 +210,17 @@ test("first mention roles preserve offsets and flashbacks use sentence case",asy
     assert.ok(line.text.includes(p.description));
   }
   assert.match(groundPoint(input,{episode:"S4E8.8",text:"At Don Eladio's instruction, Hector shoots Max."}).text,/In a flashback, at Don/);
+});
+
+test("explicit occupations fill gaps only after the supporting passage",async()=>{
+  const audit=await loadShow(root,"Breaking Bad");
+  const points=[{episode:"S2E8",text:"Saul helps Walt."}];
+  for(const episode of [7,8]){
+    const input=prepare(audit,{show:"Breaking Bad",season:2,episode,length:"standard"});
+    const jobs=explicitJobs(input,points,[]);
+    assert.deepEqual(jobs.map(c=>c.description),episode===7?[]:["a lawyer"]);
+    assert.deepEqual(explicitJobs(input,points,jobs),[]);
+  }
 });
 
 test("role popovers span the full first name and avoid event descriptions",()=>{
