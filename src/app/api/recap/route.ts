@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const reply = (body: unknown, code: number, headers = {}) =>
-  Response.json(body, {status:code,headers:{"Cache-Control":"no-store","X-Recap-Version":recapVersion,"X-Recap-Revision":"2",...headers}});
+  Response.json(body, {status:code,headers:{"Cache-Control":"no-store","X-Recap-Version":recapVersion,"X-Recap-Revision":"3",...headers}});
 const pending = (job: string, stage: Progress) => reply({job,stage,pending:true},202);
 const errorText: Record<Failure,string> = {
   timeout: "This recap took too long. Please try again.",

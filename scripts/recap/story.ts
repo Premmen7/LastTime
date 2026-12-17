@@ -415,7 +415,8 @@ async function inspect(input:Input, draft:Awaited<ReturnType<typeof write>>, ask
 // When just one season boundary is missing, retain the checked prose.
 // Offer a standalone sentence from that episode, then audit only the
 // addition and the flow of the resulting story. This consumes the retry.
-async function restoreAnchor(input:Input,result:Outcome,checker:Model,ask:AskFor,log:(event:Diagnostic)=>void) {
+type PriorBeat=(episode:string)=>Promise<Point|undefined>;
+async function restoreAnchor(input:Input,result:Outcome,checker:Model,ask:AskFor,log:(event:Diagnostic)=>void,prior?:PriorBeat) {
   const story=storyPoints(input,result);
   if (!story.hasPremise || input.stop.length==="short") return;
   const plan=coveragePlan(input);
@@ -432,7 +433,11 @@ async function restoreAnchor(input:Input,result:Outcome,checker:Model,ask:AskFor
     !/^(?:It|He|She|They|His|Her|Their|This|The|Meanwhile|However)\b/.test(p.text) &&
     names(p.text).some(name=>known.has(name)) && !result.initial.some(row=>row.text===p.text));
   const closing=episode===tag(input.stop);
-  const candidate=closing ? passages.at(-1) : options.find(p=>!p.text.includes(";")) ?? options[0];
+  // Prefer a previously verified sentence at this exact stop, if available.
+  // It still passes through the insertion audit and full story flow check.
+  const existing=await prior?.(episode);
+  const candidate=existing?.episode===episode && safePoint(input,existing) ? existing :
+    closing ? passages.at(-1) : options.find(p=>!p.text.includes(";")) ?? options[0];
   if (!candidate) return;
   const point={episode,text:candidate.text};
   if (story.points.some(p=>p.text===point.text) || point.text.split(/\s+/).length>40) return;
@@ -455,7 +460,7 @@ async function restoreAnchor(input:Input,result:Outcome,checker:Model,ask:AskFor
 }
 
 export async function publishStory(input:Input,run:RecordV2,checker:Model,ask:AskFor,
-  log:(event:Diagnostic)=>void) {
+  log:(event:Diagnostic)=>void,prior?:PriorBeat) {
   const rounds = input.stop.length==="short" ? 1 : 2;
   for (let round=0;round<rounds;round++) {
     if (round) log({section:"story",retries:round,reason:"checking one revised draft"});
@@ -479,7 +484,7 @@ export async function publishStory(input:Input,run:RecordV2,checker:Model,ask:As
     const unchanged=story.points.length===result.initial.filter(row=>row.kept).length+1;
     const valid=safe && connected && unchanged;
     const restored=valid && !round && (!flow || !completeStory(input,story))
-      ? await restoreAnchor(input,result,checker,ask,log) : undefined;
+      ? await restoreAnchor(input,result,checker,ask,log,prior) : undefined;
     if (restored===false) {
       log({section:"story",retries:1,reason:"season insertion failed verification"});
       return;

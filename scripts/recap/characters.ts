@@ -182,16 +182,27 @@ export function explicitJobs(input:Input,points:Point[],cast:Character[]) {
   const known=new Set(cast.flatMap(c=>[c.name,...c.aliases]));
   const words=new Set(points.flatMap(p=>names(p.text)));
   for(const source of input.sources) for(const {text} of source.passages) {
-    for(const hit of text.matchAll(/\b(lawyer|attorney|doctor|detective|officer|nurse|teacher|counselor|professor|(?:private )?investigator|agent|journalist|lab assistant|henchman|drug lord|drug kingpin|meth distributor|security chief)(?: and cleaner)?(?: named|,)? (\p{Lu}\p{Ll}+)(?: (\p{Lu}\p{Ll}+))?\b/gu)) {
-      const [,role,first,last]=hit;
-      const name=last ? first+" "+last : first;
-      if(!words.has(first) || known.has(first) || known.has(name)) continue;
-      const description=(/^[aeiou]/.test(role)?"an ":"a ")+role;
-      const person=identify(input,{name,aliases:[first],description,episode:source.episode});
-      if(!person) continue;
+    // Also accept explicit appositives, named occupations and relationship
+    // clauses. The evidence has to contain the exact name at this stop.
+    const add=(first:string,description:string,full=first)=>{
+      if(!words.has(first) || known.has(first) || known.has(full) || !isRole(description)) return;
+      const c=identify(input,{name:full,aliases:first===full?[]:[first],description,episode:source.episode});
+      if(!c) return;
       const earlier=matches.get(first);
-      if(earlier && earlier.name!==name && earlier.name!==first && name!==first) ambiguous.add(first);
-      if(!earlier || (earlier.name===first && last)) matches.set(first,person);
+      if(earlier && earlier.name!==full && earlier.name!==first && first!==full) ambiguous.add(first);
+      if(!earlier || (earlier.name===first && first!==full)) matches.set(first,c);
+    };
+    const apposition=text.match(/(\p{Lu}\p{Ll}+) (\p{Lu}\p{Ll}+), (\p{Lu}\p{Ll}+['’]s (?:former |current )?(?:colleague|partner|friend|wife|husband|assistant|boss|neighbor))\b/u);
+    if(apposition) add(apposition[1],apposition[3],apposition[1]+" "+apposition[2]);
+    const reunion=text.match(/^(\w+) (?:also )?reunites with (\w+) (\w+), (?:his|her|their) (former (?:fiancée?|partner|colleague|friend))(?= |,|\.)/u);
+    if(reunion) add(reunion[2],reunion[1]+"'s "+reunion[4],reunion[2]+" "+reunion[3]);
+    const couple=text.match(/^(\w+) and (\w+) have begun a sexual relationship/);
+    if(couple) add(couple[2],couple[1]+"'s romantic partner");
+    const identity=text.match(/^(\w+) .*?learns that (?:her|his|their) (outie|innie) is (\w+)/);
+    if(identity) add(identity[3],identity[1]+"'s "+identity[2]);
+    for(const hit of text.matchAll(/\b(cook\/dealer|lawyer|attorney|doctor|detective|officer|nurse|teacher|counselor|professor|(?:private )?investigator|agent|journalist|lab assistant|henchman|drug lord|drug kingpin|meth distributor|security chief)(?: and cleaner)?(?: named|,)? (\p{Lu}\p{Ll}+)(?: (\p{Lu}\p{Ll}+))?\b/gu)) {
+      const [,role,first,last]=hit;
+      add(first,(/^[aeiou]/.test(role)?"an ":"a ")+role,last ? first+" "+last : first);
     }
   }
   return [...matches].filter(([first])=>!ambiguous.has(first)).map(([,person])=>person);

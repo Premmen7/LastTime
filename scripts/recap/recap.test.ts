@@ -250,6 +250,37 @@ test("possessive introductions keep the verified role and avoid repeating the su
   assert.equal(line.text.slice(line.introductions[0].offset).startsWith("Victor"),true);
 });
 
+test("explicit first mentions include named occupations, appositives and relationships",async()=>{
+  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:4,episode:10,length:"detailed"});
+  const people=explicitJobs(input,[{episode:"S4E10",text:"Emilio, Gretchen, Elliott, and Jane."}],[]);
+  assert.deepEqual(people.map(p=>p.description),["a cook/dealer","Walt's former colleague","Walt's former fiancée","Jesse's romantic partner"]);
+});
+
+test("a saved boundary sentence still needs a new passage and flow verdict",async()=>{
+  const q={slug:"breaking-bad",season:2,episode:2,length:"standard" as const};
+  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
+  const run=fresh(input);
+  const prior={episode:"S1E7",text:"Walt and Jesse steal methylamine."};
+  let checked=false;
+  const ask:Ask=async(stage,_system,payload)=>{
+    if(stage==="generate") return {premise:"",alternative:"",points:[
+      {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
+      {episode:"S2E2",text:"Jesse shoots Tuco."},
+      {episode:"S2E2",text:"Walt and Jesse run into the desert."}],cast:[]};
+    if(stage==="cast") return {roles:[]};
+    const {points,finalStory}=payload as {points:{id:number;episode:string;text:string}[];finalStory?:unknown[]};
+    if(finalStory) {
+      assert.equal(points[0].text,prior.text);
+      checked=true;
+    }
+    return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],issue:"supported"})),
+      coherent:true,safe:!finalStory,ending:true};
+  };
+  await publishStory(input,run,sonnet,()=>ask,()=>{},async episode=>episode===prior.episode?prior:undefined);
+  assert.ok(checked);
+  assert.equal(run.results[sonnet]?.recap,undefined);
+});
+
 test("role popovers span the full first name and avoid event descriptions",()=>{
   const walt={name:"Walt",aliases:["Walter White"],episode:"S1E1",first:"S1E1",description:"a chemistry teacher"};
   const result=annotate([{episode:"S1E1",text:"Walt White meets Jesse. Walter White leaves."}],[walt]);

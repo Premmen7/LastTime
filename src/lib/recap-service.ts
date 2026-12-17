@@ -50,6 +50,8 @@ function present(display:ReturnType<typeof annotate>,inline:boolean,characters:C
         const at=possessive ? offset : end;
         const owner=description.match(/^(.+?)['’]s /)?.[1];
         const before=text.slice(0,offset);
+        if(owner && before===owner+" and " && text.includes("start a relationship") &&
+          description.endsWith("romantic partner")) continue;
         const repeated=owner && before.startsWith(owner+" ") && names(before).every(n=>owner.includes(n));
         const subject=characters.find(c=>c.description===description && (c.name===name || c.aliases.includes(name)));
         const shortRole=repeated ? description.slice(owner.length+3) : description;

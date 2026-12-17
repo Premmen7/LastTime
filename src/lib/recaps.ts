@@ -6,7 +6,7 @@ import { fresh, safeReason, type Diagnostic, type Log } from "../../scripts/reca
 import { publishStory, rescueShort } from "../../scripts/recap/story";
 import { prepare } from "../../scripts/recap/sources";
 import { cacheKey, type Choice } from "./catalog";
-import { compactDocument, recapDocument } from "./recap-service";
+import { compactDocument, recapDocument, type Verified } from "./recap-service";
 import { finish, recordCost, reserve, type Failure, type Progress } from "./usage";
 
 export async function runJob(id: string, q: Choice) {
@@ -73,7 +73,13 @@ export async function runJob(id: string, q: Choice) {
         throw error;
       }
     };
-    await publishStory(input,run,defaultChecker,ask,log);
+    await publishStory(input,run,defaultChecker,ask,log,async episode=>{
+      if(target.length!=="standard") return;
+      const key=cacheKey({...target,length:"detailed"});
+      const saved=await db.query<{verified:Verified}>(
+        "select document->'verified' as verified from lasttime.recaps where cache_key=$1",[key]);
+      return saved.rows[0]?.verified?.points.slice(1).findLast(p=>p.episode===episode);
+    });
     await rescueShort(input,run,defaultChecker,ask,log);
     await persist();
     failure = "verification";
