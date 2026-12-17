@@ -20,7 +20,18 @@ export function recapDocument(q: Choice, input: Input, run: RecordV2) {
 export function storyContent(input: Input, {points,hasPremise}: ReturnType<typeof storyPoints>, guide: Guide, inline=false) {
   const { characters } = guide;
   const display = annotate(points, [...characters,...(guide.namesOnly ?? [])]);
-  const lines = display.lines.map(({tag, text, introductions}) => {
+  const lines = present(display,inline);
+  const used = new Set([...lines.map(l => l.tag), ...characters.flatMap(c => [c.episode, c.first])]);
+  const credits = input.sources.filter(s => used.has(s.episode))
+    .map(({ provider, url, episode }) => ({ provider, url, episode }));
+  const plot = hasPremise ? lines.slice(1) : lines;
+  return { premise:hasPremise ? lines[0] : undefined, lines:plot,
+    skipsSubplots:input.stop.length==="detailed" && input.sources.some(s=>!plot.some(p=>p.tag===s.episode)),
+    credits, others: display.others };
+}
+
+function present(display:ReturnType<typeof annotate>,inline:boolean) {
+  return display.lines.map(({tag, text, introductions}) => {
     if (inline) {
       // Insert only separately verified labels, after checking the narrative.
       // Work backwards so possessives and earlier offsets stay intact.
@@ -31,8 +42,11 @@ export function storyContent(input: Input, {points,hasPremise}: ReturnType<typeo
             (workplace && text.includes("works at "+workplace))) continue;
         const end=offset+name.length;
         const possessive=/^['’]s\b/.test(text.slice(end));
+        const role=description.split(" ").at(-1);
+        if(role && text.slice(0,offset).trimEnd().endsWith(" "+role)) continue;
         const at=possessive ? offset : end;
-        const label=possessive ? (offset ? description : description[0].toUpperCase()+description.slice(1))+" " : " ("+description+")";
+        const prefix=description.replace(/^(a|an|the) /i,"");
+        const label=possessive ? (offset ? prefix : prefix[0].toUpperCase()+prefix.slice(1))+" " : " ("+description+")";
         if(possessive) introductions[i].offset+=label.length;
         text=text.slice(0,at)+label+text.slice(at);
         for(const next of introductions.slice(i+1)) next.offset+=label.length;
@@ -40,16 +54,15 @@ export function storyContent(input: Input, {points,hasPremise}: ReturnType<typeo
     }
     return {tag,text,introductions};
   });
-  const used = new Set([...lines.map(l => l.tag), ...characters.flatMap(c => [c.episode, c.first])]);
-  const credits = input.sources.filter(s => used.has(s.episode))
-    .map(({ provider, url, episode }) => ({ provider, url, episode }));
-  const plot = hasPremise ? lines.slice(1) : lines;
-  return { premise:hasPremise ? lines[0] : undefined, lines:plot,
-    skipsSubplots:input.stop.length==="detailed" && input.sources.some(s=>!plot.some(p=>p.tag===s.episode)),
-    credits, others: display.others };
 }
 
-type Verified = {points:ReturnType<typeof storyPoints>["points"];characters:Character[]};
+export function presentSaved(verified:Verified) {
+  const display=annotate(verified.points,verified.characters);
+  const [premise,...lines]=present(display,true);
+  return {premise,lines,others:display.others};
+}
+
+export type Verified = {points:ReturnType<typeof storyPoints>["points"];characters:Character[]};
 
 // Reuse only the matching current Standard document. Keep whole verified
 // sentences, reassign first mentions, and count the visible labels too.
@@ -65,8 +78,8 @@ export function compactDocument(q:Choice,input:Input,saved?:Choice & {version:st
     const story={hasPremise:true,points:[premise,setup,middle,stop]};
     if(!completeStory(input,story)) continue;
     const recap=storyContent(input,story,guide,true);
-    if([recap.premise!,...recap.lines].map(l=>l.text).join(" ").split(/\s+/).length>90) continue;
+    if([recap.premise!,...recap.lines].map(l=>l.text).join(" ").split(/\s+/).length>90 && middle!==rest[0]) continue;
     return {...q,version:compactVersion,created:new Date().toISOString(),generator:model,checker:defaultChecker,
-      calls:[],usd:0,derivedFrom:saved.version,recap};
+      calls:[],usd:0,derivedFrom:saved.version,verified:{points:story.points,characters},recap};
   }
 }

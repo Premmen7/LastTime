@@ -350,14 +350,22 @@ function unpack({id,issue,claims}:Finding):Verdict {
 const rolePoint = (c:Character)=>({episode:c.episode,text:c.name+" is "+c.description+"."});
 async function roles(input:Input,people:Character[],ask:Ask,text:Point[]) {
   const claims = people.map(rolePoint);
-  const result:{cast?:Character[];roles:{id:number;ref:string}[]} = await ask("cast",
+  const payload={passages:evidence(input),roles:claims.map((p,id)=>({...p,id}))};
+  const instructions=
     "Independently check each numbered character role against its tagged source episode. Return roles " +
     "with id and ONE exact supporting passage ID as ref only for directly stated jobs or relationships. " +
-    "Reject inferences, swapped relatives, later facts, events, tautologies and garbled labels. " +
-    "Scan the prose for missed people. In cast return an independently verified role for each person without a " +
+    "Reject inferences, swapped relatives, later facts, events, tautologies and garbled labels. ";
+  let result:{cast?:Character[];roles:{id:number;ref:string}[]};
+  try {
+    result=await ask("cast",instructions+
+    "In cast return at most eight independently verified roles ONLY for listed names without a " +
     "passing role. Use a short noun phrase, exact passage ID in episode and aliases for the same person only. " +
     "Only include explicit roles stated in that passage. Return empty premise, alternative and points.",
-    {passages:evidence(input),prose:text,roles:claims.map((p,id)=>({...p,id}))});
+    {...payload,names:[...new Set(text.flatMap(p=>names(p.text)))]});
+  } catch (err) {
+    if (!(err instanceof Error) || err.message!=="Anthropic reached the cast token limit.") throw err;
+    result=await ask("cast",instructions+"Return ONLY roles. Empty cast, points, premise and alternative.",payload);
+  }
   const checked=review(input,claims,result.roles.map(({id,ref})=>({
     id,complete:true,likelySpoiler:false,claims:[{claim:claims[id]?.text??"",supported:true,evidence:[ref],reason:"role"}],
   })));

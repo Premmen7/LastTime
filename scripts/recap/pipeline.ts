@@ -95,7 +95,7 @@ export function completeStory(input:Input, story:ReturnType<typeof storyPoints>)
   const seasons = new Set(plot.map(p=>seasonOf(p.episode)));
   if (plot.at(-1)?.episode !== tag(input.stop)) return false;
   // A single line can cover the backstory in the compact format.
-  if (input.stop.length === "short") return wordCount(story.points)<=90 && wordCount(plot.slice(-1))<=24;
+  if (input.stop.length === "short") return wordCount(story.points)<=90 && wordCount(plot.slice(-1))<=40;
   if (input.sources.some(s=>!seasons.has(seasonOf(s.episode)))) return false;
   const plan = coveragePlan(input);
   return !!plan.setup && episodes.has(plan.setup) &&

@@ -32,16 +32,20 @@ export async function runJob(id: string, q: Choice) {
       "select audit from lasttime.shows where slug=$1 and coverage>=0.8", [q.slug]);
     if (!rows.length) throw new Error("Missing audit");
     failure = "internal";
-    const input = prepare(rows[0].audit, { ...q, show: q.slug });
+    const requested = prepare(rows[0].audit, { ...q, show: q.slug });
     if (q.length==="short") {
       const standard=await db.query("select document from lasttime.recaps where cache_key=$1",
         [cacheKey({...q,length:"standard"})]);
-      const compact=compactDocument(q,input,standard.rows[0]?.document);
+      const compact=compactDocument(q,requested,standard.rows[0]?.document);
       if(compact) {
         await transaction(db=>finish(db,id,0,compact));
         return;
       }
     }
+    // For a cold late stop, write and verify one Standard story, then
+    // serve its compact edit. Never pay for a rejected short draft first.
+    const target:Choice=q.length==="short" && q.season>=3 ? {...q,length:"standard"} : q;
+    const input=target===q ? requested : {...requested,stop:{...requested.stop,length:target.length}};
     const run = fresh(input);
     const key = process.env.ANTHROPIC_API_KEY ?? "";
     stage = "writing";
@@ -63,7 +67,7 @@ export async function runJob(id: string, q: Choice) {
           failure = "database";
           await recordCost(db,id,usd,"pending");
           failure = "api";
-        }, defaultChecker, signal, q.length)(kind,system,payload);
+        }, defaultChecker, signal, target.length)(kind,system,payload);
       } catch (error) {
         if (signal.aborted) throw new Error("Time budget exhausted");
         throw error;
@@ -73,9 +77,16 @@ export async function runJob(id: string, q: Choice) {
     await rescueShort(input,run,defaultChecker,ask,log);
     await persist();
     failure = "verification";
-    const document = recapDocument(q,input,run);
+    const full = recapDocument(target,input,run);
+    const document=target===q ? full : compactDocument(q,requested,full);
+    if (!document) throw new Error("Incomplete recap");
     failure = "database";
-    await transaction(db => finish(db,id,usd,document));
+    await transaction(async db => {
+      await finish(db,id,usd,document);
+      if(target!==q) await db.query(`insert into lasttime.recaps(cache_key,document)
+        select $1,$2::jsonb from lasttime.reservations where id=$3 and stage='complete'
+        on conflict do nothing`,[cacheKey(target),JSON.stringify(full),id]);
+    });
     console.info("recap complete",{id,stage,usd,retries:retries()});
   } catch (error) {
     if (safeReason(error) === "Time budget exhausted") failure = "timeout";

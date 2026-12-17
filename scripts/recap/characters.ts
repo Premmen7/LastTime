@@ -130,6 +130,7 @@ export function annotate(plot: Point[], cast: Character[]) {
   const canonical = new Map<Character,Character>();
   for (const c of cast) {
     const same = cast.find(other=>other===c || other.name===c.name ||
+      (!/\b(?:Jr|Sr|II|III)\b/.test(c.name+" "+other.name) && (c.name.startsWith(other.name+" ") || other.name.startsWith(c.name+" "))) ||
       other.aliases.includes(c.name) || c.aliases.includes(other.name) ||
       other.aliases.some(alias=>c.aliases.includes(alias)));
     canonical.set(c,canonical.get(same!) ?? same!);
