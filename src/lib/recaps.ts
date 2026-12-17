@@ -1,12 +1,12 @@
 import "server-only";
 import { database, transaction } from "./database";
 import type { Audit } from "../../scripts/audit/collect";
-import { client, defaultChecker } from "../../scripts/recap/engine";
-import { fresh, safeReason, type Diagnostic } from "../../scripts/recap/pipeline";
-import { publishStory } from "../../scripts/recap/story";
+import { client, defaultChecker, type Ask } from "../../scripts/recap/engine";
+import { fresh, safeReason, type Diagnostic, type Log } from "../../scripts/recap/pipeline";
+import { publishStory, rescueShort } from "../../scripts/recap/story";
 import { prepare } from "../../scripts/recap/sources";
 import { cacheKey, type Choice } from "./catalog";
-import { recapDocument } from "./recap-service";
+import { compactDocument, recapDocument } from "./recap-service";
 import { finish, recordCost, reserve, type Failure, type Progress } from "./usage";
 
 export async function runJob(id: string, q: Choice) {
@@ -33,11 +33,20 @@ export async function runJob(id: string, q: Choice) {
     if (!rows.length) throw new Error("Missing audit");
     failure = "internal";
     const input = prepare(rows[0].audit, { ...q, show: q.slug });
+    if (q.length==="short") {
+      const standard=await db.query("select document from lasttime.recaps where cache_key=$1",
+        [cacheKey({...q,length:"standard"})]);
+      const compact=compactDocument(q,input,standard.rows[0]?.document);
+      if(compact) {
+        await transaction(db=>finish(db,id,0,compact));
+        return;
+      }
+    }
     const run = fresh(input);
     const key = process.env.ANTHROPIC_API_KEY ?? "";
     stage = "writing";
     await persist();
-    await publishStory(input, run, defaultChecker, purpose => async (kind,system,payload) => {
+    const ask = (purpose:Log["purpose"]):Ask => async (kind,system,payload) => {
       if (stage === "writing" && kind === "check") {
         stage = "checking";
         await persist();
@@ -59,7 +68,9 @@ export async function runJob(id: string, q: Choice) {
         if (signal.aborted) throw new Error("Time budget exhausted");
         throw error;
       }
-    }, log);
+    };
+    await publishStory(input,run,defaultChecker,ask,log);
+    await rescueShort(input,run,defaultChecker,ask,log);
     await persist();
     failure = "verification";
     const document = recapDocument(q,input,run);

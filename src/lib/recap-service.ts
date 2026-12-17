@@ -1,9 +1,9 @@
 import { type Choice } from "./catalog";
 import { compactVersion, recapVersion } from "./recap-version";
-import { annotate, type Guide } from "../../scripts/recap/characters";
+import { annotate, identify, type Character, type Guide } from "../../scripts/recap/characters";
 import { defaultChecker, model } from "../../scripts/recap/engine";
 import { completeStory, storyPoints, type RecordV2 } from "../../scripts/recap/pipeline";
-import type { Input } from "../../scripts/recap/sources";
+import { tag, type Input } from "../../scripts/recap/sources";
 
 export function recapDocument(q: Choice, input: Input, run: RecordV2) {
   const outcome = run.results[defaultChecker];
@@ -13,13 +13,33 @@ export function recapDocument(q: Choice, input: Input, run: RecordV2) {
   return { ...q, version:q.length==="short" ? compactVersion : recapVersion,
     created: new Date().toISOString(), generator: model, checker: defaultChecker,
     calls: run.calls, usd: run.calls.reduce((sum, c) => sum + c.usd, 0),
-    recap: storyContent(input,storyPoints(input,outcome),outcome.guide) };
+    verified:{points:storyPoints(input,outcome).points,characters:outcome.guide.characters},
+    recap: storyContent(input,storyPoints(input,outcome),outcome.guide,true) };
 }
 
-export function storyContent(input: Input, {points,hasPremise}: ReturnType<typeof storyPoints>, guide: Guide) {
+export function storyContent(input: Input, {points,hasPremise}: ReturnType<typeof storyPoints>, guide: Guide, inline=false) {
   const { characters } = guide;
   const display = annotate(points, [...characters,...(guide.namesOnly ?? [])]);
-  const lines = display.lines.map(({tag, text, introductions}) => ({tag, text, introductions}));
+  const lines = display.lines.map(({tag, text, introductions}) => {
+    if (inline) {
+      // Insert only separately verified labels, after checking the narrative.
+      // Work backwards so possessives and earlier offsets stay intact.
+      for (let i=introductions.length-1;i>=0;i--) {
+        const {name,description,offset}=introductions[i];
+        const workplace=description.match(/^(?:an? )?(.+) employee$/i)?.[1];
+        if (!description || text.toLowerCase().includes(description.toLowerCase()) ||
+            (workplace && text.includes("works at "+workplace))) continue;
+        const end=offset+name.length;
+        const possessive=/^['’]s\b/.test(text.slice(end));
+        const at=possessive ? offset : end;
+        const label=possessive ? (offset ? description : description[0].toUpperCase()+description.slice(1))+" " : " ("+description+")";
+        if(possessive) introductions[i].offset+=label.length;
+        text=text.slice(0,at)+label+text.slice(at);
+        for(const next of introductions.slice(i+1)) next.offset+=label.length;
+      }
+    }
+    return {tag,text,introductions};
+  });
   const used = new Set([...lines.map(l => l.tag), ...characters.flatMap(c => [c.episode, c.first])]);
   const credits = input.sources.filter(s => used.has(s.episode))
     .map(({ provider, url, episode }) => ({ provider, url, episode }));
@@ -27,4 +47,26 @@ export function storyContent(input: Input, {points,hasPremise}: ReturnType<typeo
   return { premise:hasPremise ? lines[0] : undefined, lines:plot,
     skipsSubplots:input.stop.length==="detailed" && input.sources.some(s=>!plot.some(p=>p.tag===s.episode)),
     credits, others: display.others };
+}
+
+type Verified = {points:ReturnType<typeof storyPoints>["points"];characters:Character[]};
+
+// Reuse only the matching current Standard document. Keep whole verified
+// sentences, reassign first mentions, and count the visible labels too.
+export function compactDocument(q:Choice,input:Input,saved?:Choice & {version:string;verified?:Verified}) {
+  if(q.length!=="short" || !saved?.verified || saved.version!==recapVersion || saved.length!=="standard" ||
+     saved.slug!==q.slug || saved.season!==q.season || saved.episode!==q.episode) return;
+  const [premise,setup,...rest]=saved.verified.points;
+  const stop=rest.at(-1);
+  if(!premise || !setup || !stop || stop.episode!==tag(input.stop)) return;
+  const characters=saved.verified.characters.map(c=>identify(input,c)).filter((c):c is Character=>!!c);
+  const guide={characters,reviews:[],missing:[]};
+  for(const middle of rest.slice(0,-1).reverse()){
+    const story={hasPremise:true,points:[premise,setup,middle,stop]};
+    if(!completeStory(input,story)) continue;
+    const recap=storyContent(input,story,guide,true);
+    if([recap.premise!,...recap.lines].map(l=>l.text).join(" ").split(/\s+/).length>90) continue;
+    return {...q,version:compactVersion,created:new Date().toISOString(),generator:model,checker:defaultChecker,
+      calls:[],usd:0,derivedFrom:saved.version,recap};
+  }
 }

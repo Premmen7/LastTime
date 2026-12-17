@@ -10,8 +10,9 @@ import { loadShow, names, prepare, tag, type Input } from "./sources";
 import { completeStory, evaluate, evaluatePlot, fresh, storyPoints, verifyStory } from "./pipeline";
 import { annotate, identify, introduce, inventory } from "./characters";
 import { suite } from "./suite";
-import { recapDocument } from "../../src/lib/recap-service";
-import { groundPoint, publishStory, selectBeats } from "./story";
+import { compactDocument, recapDocument, storyContent } from "../../src/lib/recap-service";
+import { recapVersion } from "../../src/lib/recap-version";
+import { groundPoint, publishStory, relationships, rescueShort, selectBeats } from "./story";
 import { storyRequest } from "./engine";
 import { isRole } from "./characters";
 
@@ -166,6 +167,49 @@ test("a rejected ending gets a checked replacement after the last supported even
   assert.deepEqual(calls,["generate","check","cast","check"]);
   assert.equal(recap.lines.at(-2)!.text,"Jesse shoots Tuco.");
   assert.equal(recap.lines.at(-1)!.text,input.sources.at(-1)!.passages.at(-1)!.text);
+});
+
+test("a late short can reuse a matching Standard without a sentence per old season",async()=>{
+  const q={slug:"breaking-bad",season:4,episode:10,length:"short" as const};
+  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
+  const points=["S1E1","S1E1","S4E9","S4E10"].map((episode,i)=>({episode,text:["Walt teaches.","Walt and Jesse team up.","Jesse fights Walt.","Jesse helps Mike escape."][i]}));
+  const standard={...q,length:"standard" as const,version:recapVersion,verified:{points,characters:[]}};
+  const compact=compactDocument(q,input,standard);
+  assert.equal(compact?.recap.lines.at(-1)?.tag,"S4E10");
+  assert.equal(compact?.usd,0);
+  assert.equal(compactDocument(q,input,{...standard,episode:11}),undefined);
+  assert.equal(compactDocument(q,input,{...standard,version:"old"}),undefined);
+  assert.equal(compactDocument(q,input,{...standard,verified:{points:[...points,{episode:"S4E11",text:"Future."}],characters:[]}}),undefined);
+});
+
+test("a missing late short ending can be checked without a second draft",async()=>{
+  const q={slug:"breaking-bad",season:4,episode:10,length:"short" as const};
+  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
+  const run=fresh(input);
+  const calls:string[]=[];
+  await rescueShort(input,run,sonnet,()=>async(stage,_,payload)=>{
+    calls.push(stage);
+    assert.doesNotMatch(JSON.stringify(payload),/S4E11|S5E1/);
+    const {points}=payload as {points:{episode:string;id:number}[]};
+    return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],issue:"supported"})),
+      coherent:true,safe:true,ending:true};
+  },()=>{});
+  assert.deepEqual(calls,["check"]);
+  assert.equal(recapDocument(q,input,run).recap.lines.at(-1)?.tag,"S4E10");
+});
+
+test("first mention roles preserve offsets and flashbacks use sentence case",async()=>{
+  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:4,episode:10,length:"standard"});
+  const points=[{episode:"S4E10",text:"Hank, Jane, No-Doze, Hector and Max."}];
+  const {cast,bridge}=relationships(input,points);
+  assert.match(bridge[0].text,/Jesse and Jane/);
+  const line=storyContent(input,{hasPremise:false,points},{characters:cast,missing:[],reviews:[]},true).lines[0];
+  assert.equal(line.introductions.length,5);
+  for(const p of line.introductions){
+    assert.equal(line.text.slice(p.offset,p.offset+p.name.length),p.name);
+    assert.ok(line.text.includes(p.description));
+  }
+  assert.match(groundPoint(input,{episode:"S4E8.8",text:"At Don Eladio's instruction, Hector shoots Max."}).text,/In a flashback, at Don/);
 });
 
 test("role popovers span the full first name and avoid event descriptions",()=>{

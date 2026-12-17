@@ -90,7 +90,7 @@ export function storyRequest(stage:Call["stage"], system:string, payload:object,
       {type:"text",text:system+"\n"+JSON.stringify(task)},
     ]}],
     thinking:{type:checking ? "between_tools" : "disabled"},
-    max_tokens:stage==="cast" ? 1100 : checking && "finalStory" in task ? 640 : limits[length],
+    max_tokens:stage==="cast" ? 1800 : checking && "finalStory" in task ? 640 : limits[length],
     output_config:{effort:"low",format:{type:"json_schema",schema:checking ? jointSchema : storySchema}},
   };
 }

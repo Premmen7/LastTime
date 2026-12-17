@@ -1,3 +1,4 @@
+import { recapVersion } from "@/lib/recap-version";
 import { after, type NextRequest } from "next/server";
 import { jsonPost, visitorIp } from "@/lib/request";
 import { parseChoice } from "@/lib/episodes";
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const reply = (body: unknown, code: number, headers = {}) =>
-  Response.json(body, {status:code,headers:{"Cache-Control":"no-store",...headers}});
+  Response.json(body, {status:code,headers:{"Cache-Control":"no-store","X-Recap-Version":recapVersion,...headers}});
 const pending = (job: string, stage: Progress) => reply({job,stage,pending:true},202);
 const errorText: Record<Failure,string> = {
   timeout: "This recap took too long. Please try again.",
