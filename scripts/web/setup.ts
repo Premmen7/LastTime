@@ -19,7 +19,9 @@ function existing<T>(file: string): T[] {
 async function main() {
   if (existsSync(".env.local")) loadEnvFile(".env.local");
   if (!process.env.SUPABASE_DB_URL) throw new Error("Missing SUPABASE_DB_URL");
-  const catalog = await Promise.all(shows.map(async show => {
+  // Only import the previous build's catalogue on machines with local audit files.
+  // New installations use scripts/sources/seed.ts and do not need legacy JSON.
+  const catalog = await Promise.all(shows.filter(s=>existsSync(join(data,"audit",s.file+".json"))).map(async show => {
     const audit = await loadShow(root, show.file);
     const numbered = audit.episodes.filter(e => e.episode !== null);
     const usable = numbered.filter(e => Math.max(e.sources.wikipedia.plotWords, e.sources.fandom.plotWords) >= 80);
@@ -46,6 +48,7 @@ async function main() {
     await db.query(readFileSync("supabase/migrations/001_lasttime.sql", "utf8"));
     await db.query(readFileSync("supabase/migrations/002_recap_jobs.sql", "utf8"));
     await db.query(readFileSync("supabase/migrations/003_episode_notes.sql", "utf8"));
+    await db.query(readFileSync("supabase/migrations/004_sources.sql", "utf8"));
     for (const show of catalog) {
       await db.query(`insert into lasttime.shows(slug,seasons,episodes,audit,coverage)
         values ($1,$2,$3,$4,$5) on conflict (slug) do update set seasons=excluded.seasons,

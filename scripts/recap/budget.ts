@@ -4,7 +4,7 @@ import { cost, type Model } from "./engine";
 // All prices in engine.cost are exact in billionths of a dollar. Keep
 // interrupted calls reserved until their usage can be reconciled.
 const units = 1e9;
-const cap = 2 * units;
+
 type Entry = { key:string; group:string; spent:number; holds:number[]; status:string; ms?:number; reason?:string };
 export class BudgetStop extends Error {}
 
@@ -17,7 +17,10 @@ export function maximum(model:Model, request:{max_tokens:number}) {
 
 export class Ledger {
   readonly entries:Entry[];
-  constructor(private path?:string){
+  private readonly cap:number;
+  constructor(private path?:string,limit=2){
+    if(!Number.isFinite(limit)||limit<=0||limit>5)throw new BudgetStop();
+    this.cap=Math.floor(limit*units);
     this.entries=path && existsSync(path) ? JSON.parse(readFileSync(path,"utf8")) : [];
   }
   private save() {
@@ -34,7 +37,7 @@ export class Ledger {
     return row;
   }
   reserve(row:Entry,amount:number) {
-    if(!Number.isSafeInteger(amount) || amount<=0 || this.total+this.held+amount>cap) throw new BudgetStop();
+    if(!Number.isSafeInteger(amount) || amount<=0 || this.total+this.held+amount>this.cap) throw new BudgetStop();
     const index=row.holds.push(amount)-1;
     this.save();
     return (usd:number)=>{

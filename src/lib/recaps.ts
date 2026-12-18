@@ -1,6 +1,6 @@
 import "server-only";
 import { database, transaction } from "./database";
-import type { Audit } from "../../scripts/audit/collect";
+import { loadEvidence } from "../../scripts/sources/storage";
 import { ProviderError } from "../../scripts/recap/messages";
 import { type Diagnostic } from "../../scripts/recap/pipeline";
 import { VerificationError } from "../../scripts/recap/story";
@@ -28,11 +28,9 @@ export async function runJob(id: string, q: Choice) {
     if (!updated.rowCount) throw new Error("Time budget exhausted");
   };
   try {
-    const { rows } = await db.query<{ audit: Audit }>(
-      "select audit from lasttime.shows where slug=$1 and coverage>=0.8", [q.slug]);
-    if (!rows.length) throw new Error("Missing audit");
+    const audit=await loadEvidence(q.slug);
     failure = "internal";
-    const input = prepare(rows[0].audit, { ...q, show: q.slug });
+    const input = prepare(audit, { ...q, show: q.slug });
     const signal=AbortSignal.timeout(Math.max(1,deadline-Date.now()));
     const document=await generateRecap(q,input,{
       signal,

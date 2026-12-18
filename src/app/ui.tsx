@@ -33,6 +33,7 @@ export function Logo() {
 }
 export function Poster({ show, lazy = false }: { show: Show; lazy?: boolean }) {
   // The image request goes directly to TVmaze rather than a local image optimizer.
+  if(!show.image)return <span className="poster" aria-hidden="true"/>;
   return <span className="poster">
     {/* eslint-disable-next-line @next/next/no-img-element */}
     <img src={poster(show)} alt="" width="210" height="295" decoding="async"

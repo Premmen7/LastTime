@@ -6,9 +6,10 @@ import { test } from "node:test";
 import { database } from "../../src/lib/database";
 import { cached, dailyLimit, digest, finish, recordCost, reportProblem, reserve, status, todayUsage } from "../../src/lib/usage";
 import { cacheKey, shows } from "../../src/lib/catalog";
-import type { Audit } from "../audit/collect";
+import { loadEvidence } from "../sources/storage";
 import { savePremade } from "../recap/premade-cache";
 import { episodeNotes } from "../recap/notes";
+import { startIngest } from "../../src/lib/ingests";
 import { prepare } from "../recap/sources";
 
 if (existsSync(".env.local")) loadEnvFile(".env.local");
@@ -22,27 +23,40 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     // reservations cannot affect boundary tests or be changed by them.
     const schema = "qa_" + randomUUID().replaceAll("-", "");
     await client.query("create schema " + schema);
-    const { rows } = await client.query("select slug, coverage, seasons from lasttime.shows");
-    for (const show of shows) assert.ok(rows.some(r => r.slug===show.slug && Number(r.coverage)>=0.8 && r.seasons>0));
-    const data = await client.query<{audit:Audit}>("select audit from lasttime.shows where slug='wednesday'");
-    assert.equal(prepare(data.rows[0].audit, { show:"Wednesday",season:1,episode:1,length:"short" }).sources.length, 1);
-    for (const table of ["recaps","reports","costs","reservations","episode_notes"]) {
+    const { rows } = await client.query("select slug,coverage from lasttime.show_sources where ready");
+    for (const show of shows) assert.ok(rows.some(r=>r.slug===show.slug && r.coverage>=0 && r.coverage<=1));
+    const data=await loadEvidence("wednesday");
+    assert.equal(prepare(data,{show:"Wednesday",season:1,episode:1,length:"short"}).sources.length,1);
+    for (const table of ["recaps","reports","costs","reservations","episode_notes","show_sources","ingests"]) {
       await client.query(`create table ${schema}.${table} (like lasttime.${table} including all)`);
     }
     const db = Object.create(client);
     db.query = (sql: string, params?: unknown[]) => client.query(sql.replaceAll("lasttime.", schema+"."), params);
+    const firstJob=await startIngest(db,101,"192.0.2.77");
+    assert.ok(firstJob.start);
+    assert.equal((await startIngest(db,101,"192.0.2.78")).id,firstJob.id);
+    for(const id of [102,103])assert.ok((await startIngest(db,id,"192.0.2.77")).start);
+    assert.match((await startIngest(db,104,"192.0.2.77")).error!,/hour/);
+    await db.query(`insert into lasttime.ingests(id,tvmaze_id,ip,expires,stage,progress)
+      select gen_random_uuid(),n,'other',now(),'complete','done' from generate_series(200,216) n`);
+    assert.match((await startIngest(db,104,"192.0.2.78")).error!,/today/);
+    await db.query("update lasttime.ingests set stage='waiting' where id=$1",[firstJob.id]);
+    assert.deepEqual(await startIngest(db,101,"192.0.2.77"),{id:firstJob.id,start:true});
+    assert.equal((await db.query("select count(*)::int n from lasttime.ingests")).rows[0].n,20);
+    assert.equal((await startIngest(db,101,"192.0.2.78")).id,firstJob.id);
+    assert.equal((await todayUsage(db)).completed,0);
     const stop={show:"Wednesday",season:1,episode:1,length:"short" as const};
     const signal=AbortSignal.timeout(15000);
     let noteCalls=0;
     const fake=async()=>{
       noteCalls++;
-      return {notes:["A student arrives.","A student studies.","A student leaves."],cast:[]};
+      return {notes:["A student arrives.","A student studies.","A student sleeps.","A student leaves."],cast:[]};
     };
-    const first=await episodeNotes("wednesday",prepare(data.rows[0].audit,stop),fake,signal,db);
-    const later=await episodeNotes("wednesday",prepare(data.rows[0].audit,{...stop,episode:2,length:"standard"}),fake,signal,db);
+    const first=await episodeNotes("wednesday",prepare(data,stop),fake,signal,db);
+    const later=await episodeNotes("wednesday",prepare(data,{...stop,episode:2,length:"standard"}),fake,signal,db);
     assert.equal(noteCalls,2);
     assert.deepEqual(first,later.slice(0,1));
-    const again=await episodeNotes("wednesday",prepare(data.rows[0].audit,stop),fake,signal,db);
+    const again=await episodeNotes("wednesday",prepare(data,stop),fake,signal,db);
     assert.deepEqual(again,first);
     assert.equal(noteCalls,2);
     const key = cacheKey({slug:"wednesday",season:1,episode:1,length:"short"}), ip = "192.0.2.10";

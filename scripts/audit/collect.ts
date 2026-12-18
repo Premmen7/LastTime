@@ -1,5 +1,6 @@
 import { load } from "cheerio";
-import { setTimeout as sleep } from "node:timers/promises";
+import { get as request, api } from "../sources/fetch.js";
+import { allowed } from "../sources/parse.js";
 
 import { shows, type Show } from "../../src/lib/shows.js";
 export { shows };
@@ -30,38 +31,6 @@ function tvSummary(ep: Episode) {
   return summary(text, ep.url, tvLicense, intro ? intro[1] : text);
 }
 
-// Serialize requests per origin. A 650 ms gap also applies to TVmaze retries.
-const last = new Map<string, number>();
-async function request<T>(url: string): Promise<T> {
-  const host = new URL(url).hostname;
-  for (let attempt = 0; ; attempt++) {
-    const start = Math.max(Date.now(), (last.get(host) ?? 0) + 650);
-    last.set(host, start);
-    await sleep(start - Date.now());
-    try {
-      const response = await fetch(url, {
-        headers: { "User-Agent": "LastTimeAudit/1.0 (https://github.com/Premmen7/LastTime)" },
-        signal: AbortSignal.timeout(30000),
-      });
-      if (!response.ok) {
-        if (response.status === 429) await sleep(Number(response.headers.get("retry-after") || 10) * 1000);
-        throw new Error("HTTP " + response.status);
-      }
-      const body = await response.json();
-      if (body.error && body.error.code !== "missingtitle") throw new Error(body.error.info);
-      return body;
-    } catch (error) {
-      if (attempt >= 3) throw new Error(url, { cause: error });
-      await sleep(1500 * 2 ** attempt);
-    }
-  }
-}
-
-function api<T>(site: string, params: Record<string, string>) {
-  const path = site === wikipedia ? "/w/api.php?" : "/api.php?";
-  return request<T>(site + path + new URLSearchParams({ ...params, format: "json" }));
-}
-
 async function rights(site: string) {
   const data = await api<{ query: { rightsinfo: License } }>(site, {
     action: "query", meta: "siteinfo", siprop: "rightsinfo",
@@ -70,11 +39,11 @@ async function rights(site: string) {
 }
 
 const pageUrl = (site: string, title: string) => site + "/wiki/" + encodeURIComponent(title.replaceAll(" ", "_"));
-async function parse(site: string, page: string) {
+async function parse(site: string, page: string, license?:License) {
   type Page = { title: string; revid: number; text: { "*": string } };
   const { parse: result } = await api<{ parse?: Page }>(site, {
     action: "parse", page, prop: "text|revid", redirects: "1",
-  });
+  },undefined,license);
   if (!result) return null;
   const $ = load(result.text["*"]);
   $("style, script, noscript, sup.reference, .mw-editsection, .noprint, figure, .thumb, aside, .gallery").remove();
@@ -120,7 +89,7 @@ async function wikipediaPlots(show: Show, episodes: Episode[], license: License)
   });
 }
 
-async function fandomTitles(site: string, show: Show) {
+async function fandomTitles(site: string, show: Show, license:License) {
   const category = show.fandom === "breakingbad" ? "Breaking Bad Episodes" : "Episodes";
   const titles = new Map<string, string>();
   let cursor = "";
@@ -130,7 +99,7 @@ async function fandomTitles(site: string, show: Show) {
     }>(site, {
       action: "query", list: "categorymembers", cmtitle: "Category:" + category,
       cmnamespace: "0", cmlimit: "500", ...(cursor ? { cmcontinue: cursor } : {}),
-    });
+    },undefined,license);
     for (const { title } of result.query.categorymembers) {
       const normalized = key(title.replace(/ \(episode\)$/i, ""));
       if (titles.has(normalized) && !/\(episode\)$/i.test(title)) continue;
@@ -142,7 +111,7 @@ async function fandomTitles(site: string, show: Show) {
 }
 
 async function fandomPlot(site: string, title: string, license: License) {
-  const parsed = await parse(site, title);
+  const parsed = await parse(site, title, license);
   if (!parsed) return { ...summary("", pageUrl(site, title), license), status: "missing-page" };
   const { $, url, revision } = parsed;
   const candidates = $("h2").toArray().flatMap(node => {
@@ -166,10 +135,11 @@ export async function collect(show: Show, wikiLicense: License) {
   if (!episodes.length || new Set(episodes.map(ep => ep.id)).size !== episodes.length) {
     throw new Error("Invalid TVmaze list for " + show.name);
   }
-  const [wiki, license, titles] = await Promise.all([
+  const license=await rights(site);
+  if(!allowed(license))throw new Error("Unverified Fandom licence");
+  const [wiki, titles] = await Promise.all([
     wikipediaPlots(show, episodes, wikiLicense),
-    rights(site),
-    fandomTitles(site, show),
+    fandomTitles(site, show, license),
   ]);
   const rows = [];
   for (const [i, ep] of episodes.entries()) {

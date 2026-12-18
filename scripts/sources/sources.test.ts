@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {polite,tvmaze,wikipedia} from "./fetch";
+import {allowed,extractPlot,matchEpisode,table,type Source} from "./parse";
+import {siteMatches} from "./discover";
+import {countsFor,evidence} from "./storage";
+import {prepare,sufficient} from "../recap/sources";
+import {createNotes} from "../recap/notes";
+import {generateRecap} from "../../src/lib/recap-service";
+import {Ledger,BudgetStop} from "../recap/budget";
+
+process.env.LASTTIME_CONTACT="https://example.org/contact";
+function http(responses:Response[]){
+  let now=0;
+  const calls:{time:number;url:URL;agent:string|null}[]=[];
+  const cache=new Map<string,unknown>();
+  const get=polite({
+    async read(k){return cache.get(k);},
+    async save(k,v){cache.set(k,v);},
+    async acquire(){return async()=>{};},
+  },async (url,init)=>{
+    calls.push({time:now,url:new URL(String(url)),agent:new Headers(init?.headers).get("user-agent")});
+    return responses.shift()!;
+  },async ms=>{now+=ms;},()=>now);
+  return {get,calls};
+}
+const wiki=wikipedia+"/w/api.php?action=query&titles=A";
+test("one request per second per host, canonical cache and revision changes",async()=>{
+  const {get,calls}=http([1,2,3].map(n=>Response.json({n})));
+  await Promise.all([get(wiki),get(wiki),get(wiki+"B")]);
+  await get(wiki,4);
+  assert.deepEqual(calls.map(c=>c.time),[0,1000,2000]);
+  assert.equal(calls[0].url.searchParams.get("maxlag"),"5");
+  assert.equal(calls[0].agent,"LastTime/1.0 (https://lasttime-phi.vercel.app; https://example.org/contact)");
+  await assert.rejects(get(wikipedia+"/wiki/Example"));
+  await assert.rejects(get("https://example.org/api.php?action=query"));
+  await assert.rejects(get(wikipedia+"/w/api.php?action=edit"));
+});
+test("maxlag, 503 and Retry-After trigger backoff with a three-retry ceiling",async()=>{
+  const busy=()=>Response.json({error:{code:"maxlag"}});
+  const {get,calls}=http([busy(),new Response("",{status:503,headers:{"retry-after":"9"}}),busy(),busy()]);
+  await assert.rejects(get(wiki),/busy/);
+  assert.deepEqual(calls.map(c=>c.time),[0,2000,11000,19000]);
+});
+test("TVmaze 429 waits for the requested delay without MediaWiki parameters",async()=>{
+  const {get,calls}=http([new Response("",{status:429,headers:{"retry-after":"7"}}),Response.json([])]);
+  await get(tvmaze+"/search/shows?q=pilot");
+  assert.equal(calls[1].time,7000);
+  assert.equal(calls[0].url.searchParams.has("maxlag"),false);
+});
+const license={text:"CC BY-SA 4.0",url:"https://creativecommons.org/licenses/by-sa/4.0/"};
+test("rightsinfo requires affirmative permission in both name and URL",()=>{
+  assert.ok(allowed(license));
+  assert.ok(allowed({text:"CC-BY-SA",url:"https://www.fandom.com/licensing"}));
+  assert.ok(allowed({text:"CC BY 3.0",url:"https://creativecommons.org/licenses/by/3.0/"}));
+  for(const text of ["CC BY-NC-SA","CC BY ND","NonCommercial","All rights reserved","","CC BY-SA no derivatives"])
+    assert.equal(allowed({...license,text}),false);
+  for(const url of ["","https://creativecommons.org/licenses/by-nd/4.0/","https://example.org/licensing"])
+    assert.equal(allowed({...license,url}),false);
+  assert.equal(allowed(undefined),false);
+  assert.equal(siteMatches("Breaking Bad","Breaking Bad Wiki"),true);
+  assert.equal(siteMatches("Watchmen","Watchmen Comics Unrelated Wiki"),false);
+});
+test("tables require season, number and title and attach only the immediate description",()=>{
+  const {rows}=table('<h3>Season 2</h3><table><tr class="vevent"><th>11</th><td>1</td><td class="summary">"<a title="Pilot (TV)">Pilot</a>"</td></tr><tr><td class="description">Safe.<sup>7</sup></td></tr><tr><td class="description">Later.</td></tr></table>');
+  const ep={season:2,episode:1,title:"Pilot"};
+  assert.equal(matchEpisode(rows,ep,11)?.text,"Safe.");
+  assert.equal(matchEpisode(rows,ep,11)?.link,"Pilot (TV)");
+  for(const bad of [{season:1},{title:"Finale"},{episode:2}])assert.equal(matchEpisode(rows,{...ep,...bad},11),undefined);
+  assert.equal(matchEpisode([...rows,...rows],ep,11),undefined);
+});
+test("keep only the longest plot section, or non-Fandom introductory prose",()=>{
+  const html='<p>Lead.</p><h2>Summary</h2><p>Brief.</p><div><h2>Plot</h2></div><p>A visitor arrives.<sup>1</sup></p><blockquote><p>Quote</p></blockquote><h2>Production</h2><p>Later.</p>';
+  assert.equal(extractPlot(html,true),"A visitor arrives.");
+  assert.equal(extractPlot("<p>Plot.</p><h2>Release</h2><p>Promo</p>",false),"Plot.");
+  assert.equal(extractPlot("<p>Promo</p>",true),"");
+});
+const ep={season:1,episode:1,title:"Pilot"};
+const source=(provider:Source["provider"],text:string):Source=>({...ep,license,provider,text,url:"https://example.org",page:"Pilot",revision:1});
+const stop={...ep,show:"Demo",length:"standard" as const};
+const long=Array.from({length:30},(_,i)=>"Sam walks home from work on day "+i+".").join(" ");
+test("long combined plots exclude later names, articles, headings and future hints before any model call",async()=>{
+  const next={...ep,episode:2,title:"Forbidden"};
+  const data=evidence("Demo",[ep,next],[
+    source("wikipedia_article",long+" Sam will later marry."),
+    source("wikipedia_table","Ignored table."),
+    source("fandom","Sam meets Zorvia. Sam drives home.\nTrivia\nUnrelated leak."),
+    {...source("wikipedia_article","Zorvia arrives at the Observatory."),...next,page:"Forbidden"},
+  ]);
+  const input=prepare(data,stop);
+  assert.ok(sufficient(input));
+  assert.deepEqual(input.sources[0].credits.map(c=>c.provider),["wikipedia","fandom"]);
+  assert.doesNotMatch(JSON.stringify(input),/Zorvia|Observatory|Forbidden|will later|Ignored|leak/);
+  const notes=await createNotes(input,0,async(_,body)=>{
+    assert.doesNotMatch(JSON.stringify(body),/Zorvia|Observatory|Forbidden|will later|Ignored|leak/);
+    assert.match(JSON.stringify(body),/fandom: Sam drives home/);
+    return {notes:["Sam waits.","Sam walks.","Sam drives.","Sam leaves.","Zorvia waits."],cast:[]};
+  });
+  assert.equal(notes.notes.length,4);
+});
+test("a single weak earlier episode blocks even a long stop before billing",async()=>{
+  const data=evidence("Demo",[ep,{...ep,episode:2}],[source("wikipedia_table","A short plot."),
+    {...source("fandom",long),license:{...license,text:"CC BY-NC"}},
+    {...source("wikipedia_article",long),episode:2}]);
+  assert.equal(countsFor(data)[0],3);
+  const input=prepare(data,{...stop,episode:2});
+  assert.equal(sufficient(input),false);
+  await assert.rejects(generateRecap({...stop,episode:2,slug:"demo"},input,{signal:AbortSignal.timeout(1000),
+    reserve:()=>assert.fail("No billable request")}),/full recap/);
+});
+test("a five-dollar test ledger reserves outstanding calls and cannot exceed the cap",()=>{
+  const ledger=new Ledger(undefined,5),row=ledger.start("case","test");
+  const settle=ledger.reserve(row,4_000_000_000);
+  assert.throws(()=>ledger.reserve(row,1_000_000_001),BudgetStop);
+  settle(4);
+  ledger.reserve(row,1_000_000_000)(1);
+  assert.throws(()=>ledger.reserve(row,1),BudgetStop);
+  assert.throws(()=>new Ledger(undefined,6),BudgetStop);
+});
+
+test("chapter prefixes and original-language aliases still require matching episode numbers",()=>{
+  const {rows}=table('<h2>Season 1</h2><table><tr class="vevent"><th>1</th><td class="summary">"Secrets"<br>"<i lang="de">Geheimnisse</i>"</td></tr></table>');
+  for(const title of ["Geheimnisse","Chapter 01: Secrets","Part One: Secrets"]){
+    assert.equal(matchEpisode(rows,{...ep,title},1)?.title,"Secrets");
+    assert.equal(matchEpisode(rows,{...ep,title,episode:2},2),undefined);
+  }
+});

@@ -3,8 +3,8 @@ import { compactVersion, recapVersion } from "./recap-version";
 import { annotate, type Character } from "../../scripts/recap/characters";
 import { episodeNotes } from "../../scripts/recap/notes";
 import { provider, type Charge, type Request } from "../../scripts/recap/messages";
-import { guard, parts, VerificationError, writeStory, type Story } from "../../scripts/recap/story";
-import { sentences, type Input } from "../../scripts/recap/sources";
+import { guard, parts, VerificationError, verifyRevision, writeStory, type Story } from "../../scripts/recap/story";
+import { sufficient, unavailable, sentences, type Input } from "../../scripts/recap/sources";
 
 export function presentStory(input:Input,story:Story):Recap {
   const reason=guard(input,story);
@@ -22,9 +22,8 @@ export function presentStory(input:Input,story:Story):Recap {
   const [premise,...rest]=lines.map(({tag,text,introductions},i)=>({
     tag,text,introductions,episodes:story.sentenceEpisodes[i],season:seasons[i-1],
   }));
-  const used=new Set([...story.sentenceEpisodes.flat(),...people.map(p=>p.first)]);
   return {premise,lines:rest.slice(0,seasons.length),whereYouLeftOff:rest.slice(seasons.length),
-    credits:input.sources.filter(s=>used.has(s.episode)).map(({episode,provider,url})=>({episode,provider,url})),
+    credits:input.sources.flatMap(s=>s.credits),
     others:people};
 }
 
@@ -38,6 +37,7 @@ type Options={
 export async function generateRecap(q:Choice,input:Input,options:Options){
   if(q.season!==input.stop.season || q.episode!==input.stop.episode || q.length!==input.stop.length)
     throw new VerificationError("Stop mismatch");
+  if(!sufficient(input))throw new VerificationError(unavailable);
   const start=Date.now();
   const calls:Charge[]=[];
   const send=provider(process.env.ANTHROPIC_API_KEY??"",options.signal,{reserve:options.reserve,record:async call=>{
@@ -46,10 +46,12 @@ export async function generateRecap(q:Choice,input:Input,options:Options){
   }});
   const notes=await episodeNotes(q.slug,input,send,options.signal);
   const ready=Date.now();
-  const story=await writeStory(input,notes,async(stage,request)=>{
+  const draft=await writeStory(input,notes,async(stage,request)=>{
     await options.onStage?.(stage==="check"?"checking":"writing");
     return send(stage,request);
   },options.onRetry);
+  await options.onStage?.("checking");
+  const story=await verifyRevision(input,notes,draft,send,options.onRetry);
   const recap=presentStory(input,story);
   return {...q,version:q.length==="short" ? compactVersion : recapVersion,created:new Date().toISOString(),
     calls,usd:calls.reduce((n,c)=>n+c.usd,0),ms:Date.now()-start,notesMs:ready-start,story,recap};

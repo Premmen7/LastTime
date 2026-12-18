@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { findShow } from "@/lib/catalog";
+import { lookup } from "@/lib/library";
 import { numbered } from "@/lib/episodes";
 import { unlockedTitles } from "@/lib/episode-options";
 import { Back, Poster } from "../../ui";
@@ -7,10 +7,10 @@ import Picker from "./picker";
 
 type Props = { params: Promise<{slug: string}>; searchParams: Promise<{season?: string; episode?: string}> };
 export async function generateMetadata({ params }: Props) {
-  return { title: findShow((await params).slug)?.name ?? "Show not found" };
+  return { title: (await lookup((await params).slug))?.name ?? "Show not found" };
 }
 export default async function ShowPage({ params, searchParams }: Props) {
-  const show = findShow((await params).slug);
+  const show = await lookup((await params).slug);
   if (!show) notFound();
   const all = await numbered(show.slug);
   const query = await searchParams;

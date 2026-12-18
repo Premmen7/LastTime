@@ -5,7 +5,7 @@ export { shows, type Show };
 export const findShow = (slug: string) => shows.find(show => show.slug === slug);
 export const poster = (show: Show) => "https://static.tvmaze.com/uploads/images/medium_portrait/" + show.image + ".jpg";
 export const maze = (show: Show) => "https://www.tvmaze.com/shows/" + show.id + "/" +
-  (show.slug === "arcane" ? "arcane-league-of-legends" : show.slug);
+  (show.slug === "arcane" ? "arcane-league-of-legends" : show.slug.replace(/-\d+$/,""));
 export const sizes = { short: "30-second", standard: "Standard", detailed: "Detailed" };
 export type Size = keyof typeof sizes;
 export type Selection = { slug: string; season: number; episode: number };
@@ -22,5 +22,5 @@ export type Recap = {
   premise?: StoryLine;
   others?: Reminder[];
   lines: StoryLine[];
-  credits: { provider: "wikipedia" | "fandom"; url: string; episode: string }[];
+  credits: { provider: "wikipedia" | "fandom"; url: string; episode: string; title?:string; revision?:number|null; license?:{text:string;url:string} }[];
 };

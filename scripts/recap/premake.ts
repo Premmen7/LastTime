@@ -1,7 +1,7 @@
 // npx tsx scripts/recap/premake.ts --samples | --finales [--retry-failed]
 // Uses the site's versioned cache, never the public route or its quotas.
 import { mkdirSync, openSync, readFileSync, writeFileSync, closeSync, unlinkSync } from "node:fs";
-import type { Audit } from "../audit/collect";
+import { loadEvidence } from "../sources/storage";
 import { cacheKey, type Choice, type Selection, type Size } from "../../src/lib/catalog";
 import { database, closeDatabase } from "../../src/lib/database";
 import { generateRecap } from "../../src/lib/recap-service";
@@ -47,8 +47,7 @@ async function main(){
   const ledger=new Ledger(folder+"/premake.json");
   const db=database();
   const slugs=group==="--samples" ? [...new Set(samples.map(q=>q.slug))] : shows;
-  const {rows}=await db.query<{slug:string;audit:Audit}>(
-    "select slug,audit from lasttime.shows where slug=any($1::text[]) and coverage>=0.8",[slugs]);
+  const rows=await Promise.all(slugs.map(async slug=>({slug,audit:await loadEvidence(slug)})));
   const data=new Map(rows.map(r=>[r.slug,r.audit]));
   if(data.size!==slugs.length) throw new Error("Incomplete catalogue");
   const plan:Selection[]=group==="--samples" ? samples : slugs.flatMap(slug=>{

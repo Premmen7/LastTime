@@ -1,9 +1,12 @@
-import { shows, maze } from "@/lib/catalog";
+import { library } from "@/lib/library";
+import { maze } from "@/lib/catalog";
 import { Back } from "../ui";
 
 export const metadata = { title: "Credits" };
 const license = <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>;
-export default function Credits() {
+export const dynamic="force-dynamic";
+export default async function Credits() {
+  const shows=await library(true);
   return <section className="inner credits">
     <Back/>
     <h1>Credits<span>.</span></h1>
@@ -12,10 +15,12 @@ export default function Credits() {
     <p>Show names, episode titles, numbering and dates come from the <a href="https://www.tvmaze.com/api">TVmaze API</a> under {license}. Posters load directly from TVmaze and belong to their respective rights holders.</p>
     <div className="credit-links">{shows.map(s=><a key={s.slug} href={maze(s)}>{s.name} ↗</a>)}</div>
     <h2>Wikipedia</h2>
-    <p>Episode tables by <a href="https://en.wikipedia.org/wiki/Wikipedia:Copyrights">Wikipedia contributors</a> are our primary source. We condense and reword these summaries under {license}.</p>
+    <p>Standalone episode plots and episode tables by <a href="https://en.wikipedia.org/wiki/Wikipedia:Copyrights">Wikipedia contributors</a> are our primary source. We condense and reword these summaries under {license}.</p>
+    <div className="credit-links">{shows.filter(s=>s.wiki).map(s=><a key={s.slug} href={"https://en.wikipedia.org/wiki/"+encodeURIComponent(s.wiki)}>{s.name} ↗</a>)}</div>
     <h2>Fandom</h2>
-    <p>When Wikipedia has fewer than 80 words, we use episode plots by community contributors. <a href="https://www.fandom.com/licensing">Fandom’s default text license</a> is <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>, unless otherwise indicated on the wiki.</p>
-    <div className="credit-links">{shows.map(s=><a key={s.slug} href={"https://"+s.fandom+".fandom.com/"}>{s.name} Wiki ↗</a>)}</div>
+    <p>Community plot summaries supplement Wikipedia when the wiki confirms a reusable licence. We summarise and change the original text.</p>
+    <div className="credit-links">{shows.filter(s=>s.fandom).map(s=><span key={s.slug}>
+      <a href={"https://"+s.fandom+".fandom.com/"}>{s.name} Wiki ↗</a> · <a href={s.licenseUrl}>{s.license}</a></span>)}</div>
     <h2>Using these recaps</h2>
     <p>Haiku takes notes on each episode. Sonnet writes the recap and checks it against those notes and the last episode’s summary. Recap text is shared under {license}. If you reuse it, credit the original contributors and LastTime, link the license, indicate changes and share adaptations under the same terms.</p>
   </section>;

@@ -1,7 +1,8 @@
 import { recapVersion } from "@/lib/recap-version";
 import { after, type NextRequest } from "next/server";
 import { jsonPost, visitorIp } from "@/lib/request";
-import { parseChoice } from "@/lib/episodes";
+import { unavailable } from "../../../../scripts/recap/sources";
+import { available, parseChoice } from "@/lib/episodes";
 import { admit, runJob } from "@/lib/recaps";
 import { status, type Failure, type Progress } from "@/lib/usage";
 
@@ -48,6 +49,7 @@ export async function POST(req: NextRequest) {
   try {
     const choice = await parseChoice(await req.json().catch(()=>null));
     if (!choice) return reply({error:"Select a valid show, episode and length."},400);
+    if(!await available(choice)) return reply({error:unavailable},422);
     const slot = await admit(choice,visitor,ip);
     if ("hit" in slot) return reply(slot.hit,200,{"X-Recap-Cache":"HIT"});
     if ("pending" in slot) return pending(slot.pending,"reading");

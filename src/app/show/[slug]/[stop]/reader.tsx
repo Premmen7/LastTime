@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { episodeId, findShow, maze, recapPath, sizes, type Choice, type Recap, type Reminder, type StoryLine, type Size } from "@/lib/catalog";
+import { episodeId, type Show, maze, recapPath, sizes, type Choice, type Recap, type Reminder, type StoryLine, type Size } from "@/lib/catalog";
 import { Icon } from "../../../ui";
 
 function Report({choice}: {choice: Choice}) {
@@ -93,7 +93,7 @@ function Prose({lines}: {lines: StoryLine[]}) {
   });
 }
 
-function ReadingTools({choice, lines}: {choice: Choice; lines: StoryLine[]}) {
+function ReadingTools({show, choice, lines}: {show:Show; choice: Choice; lines: StoryLine[]}) {
   const [status, setStatus] = useState("");
   const [manual, setManual] = useState("");
   const words = lines.reduce((n,l)=>n+l.text.trim().split(/\s+/).length,0);
@@ -103,7 +103,7 @@ function ReadingTools({choice, lines}: {choice: Choice; lines: StoryLine[]}) {
     setStatus("");
     setManual("");
     const url = window.location.href;
-    const title = findShow(choice.slug)!.name + " through " + episodeId(choice) + " · LastTime";
+    const title = show.name + " through " + episodeId(choice) + " · LastTime";
     if (share && navigator.share) {
       try { await navigator.share({title,url}); return; }
       catch (error) { if (error instanceof Error && error.name === "AbortError") return; }
@@ -142,7 +142,7 @@ function Cast({people}: {people: Reminder[]}) {
   </details>;
 }
 
-function RecapBody({choice, recap}: {choice: Choice; recap: Recap}) {
+function RecapBody({show, choice, recap}: {show:Show; choice: Choice; recap: Recap}) {
   const {premise, lines, others, credits} = recap;
   const ending=recap.whereYouLeftOff ?? [];
   const body=premise ? [premise,...lines] : lines;
@@ -154,7 +154,7 @@ function RecapBody({choice, recap}: {choice: Choice; recap: Recap}) {
     groups.get(season)!.push(line);
   }
   return <>
-    <ReadingTools choice={choice} lines={all}/>
+    <ReadingTools show={show} choice={choice} lines={all}/>
     <article aria-label="Recap" className="story">
       {choice.length === "short" ? <p><Prose lines={body}/></p> : <>
         {premise && <p className="premise"><Prose lines={[premise]}/></p>}
@@ -176,10 +176,14 @@ function RecapBody({choice, recap}: {choice: Choice; recap: Recap}) {
         {all.map((line,i) => <p className="tagged" key={i}><b>{line.episodes?.join(", ") ?? line.tag}</b>{line.text}</p>)}
       </details>
       <details><summary>Episode sources</summary>
-        {credits.map(c=> <a key={c.episode} href={c.url} target="_blank" rel="noreferrer">
-          <b>{c.episode} ↗</b> Opens {c.provider==="wikipedia"?"Wikipedia":"Fandom"}, may contain spoilers past your stop.</a>)}
+        <p>Contributors’ text was summarised and changed.</p>
+        {credits.map(c=> <div key={c.episode+c.provider}>
+          <a href={c.url} target="_blank" rel="noreferrer">
+            <b>{c.episode} · {c.title} ↗</b> Opens {c.provider==="wikipedia"?"Wikipedia":"Fandom"}, may contain spoilers past your stop.</a>
+          {c.license&&<a href={c.license.url}>{c.license.text}</a>}
+        </div>)}
       </details>
-      <p>Episode data from <a href={maze(findShow(choice.slug)!)}>TVmaze</a>. Adapted from {Array.from(new Set(credits.map(c=>c.provider))).map((provider, i)=>
+      <p>Episode data from <a href={maze(show)}>TVmaze</a>. Adapted from {Array.from(new Set(credits.map(c=>c.provider))).map((provider, i)=>
         <span key={provider}>{i>0?" and ":""}{provider==="wikipedia"?"Wikipedia":"Fandom"} contributors</span>)}. <Link href="/credits">CC BY-SA · Credits</Link></p>
       <Report choice={choice}/>
     </footer>
@@ -258,7 +262,7 @@ function Reader({choice, onReady}: {choice: Choice; onReady: (recap: Recap) => v
 
 type Copies = Partial<Record<Size, Recap>>;
 
-export default function RecapTabs({choice, saved}: {choice: Choice; saved: Copies}) {
+export default function RecapTabs({show, choice, saved}: {show:Show; choice: Choice; saved: Copies}) {
   const [length,setLength] = useState(choice.length);
   const [generated,setGenerated] = useState<Copies>({});
   const selected = useMemo(() => ({...choice, length}), [choice,length]);
@@ -291,7 +295,7 @@ export default function RecapTabs({choice, saved}: {choice: Choice; saved: Copie
     </div>
     <span className="sr-only" role="status" aria-atomic="true">{sizes[length]} recap {current ? "ready" : "selected"}</span>
     <div id="recap-content">
-    {current ? <RecapBody key={length} choice={selected} recap={current}/>
+    {current ? <RecapBody show={show} key={length} choice={selected} recap={current}/>
       : <Reader key={length} choice={selected} onReady={remember}/>}
     </div>
   </>;

@@ -110,8 +110,8 @@ test("20 distinct stops, no future passages, exact source choice and tagged evid
       assert.deepEqual(input.sources.map(s => s.episode), eligible.map(tag));
       for (const [i, source] of input.sources.entries()) {
         const ep = eligible[i];
-        assert.equal(source.provider, ep.sources.wikipedia.words >= 80 ? "wikipedia" : "fandom");
-        assert.ok(source.passages.every(p => ep.sources[source.provider].text.includes(p.text)));
+        assert.equal(source.provider, source.credits[0]?.provider ?? "wikipedia");
+        assert.ok(source.passages.every(p => ep.sources[p.provider].text.includes(p.text)));
       }
       const last = input.sources.at(-1)!;
       const passage = last.passages[0];
@@ -142,12 +142,12 @@ test("20 distinct stops, no future passages, exact source choice and tagged evid
 test("later people, places, events, commentary and Fandom sections cannot enter the prompt", async () => {
   const audit = await loadShow(root, "Arcane");
   const [first, second] = audit.episodes;
-  first.sources.wikipedia.words = 79;
+  first.sources.wikipedia.text = "";
   first.sources.fandom.text = "Vi returns. Zorvia appears. She visits Port Zenda. They celebrate Lantern Day. " +
     "In season 2, a surprise awaits. This is later revealed to be false.\nBehind the scenes\nSecrets leak.";
   second.sources.wikipedia.text = "Zorvia arrives at Port Zenda on Lantern Day.";
   const input = prepare(audit, { show: "Arcane", season: 1, episode: 1, length: "short" });
-  assert.deepEqual(input.sources[0].passages, [{ id: "S1E1.1", text: "Vi returns." }]);
+  assert.deepEqual(input.sources[0].passages, [{ id: "S1E1.1", text: "Vi returns.", provider:"fandom" }]);
   assert.equal(input.dropped.length, 6);
   assert.doesNotMatch(JSON.stringify(input), /Zorvia|Zenda|Lantern|Secrets leak/);
 });
@@ -362,7 +362,7 @@ test("the cached story preserves checked wording and introduces a person once ac
   assert.deepEqual(recap.premise?.introductions,[{name:"Mark",description:"a Lumon employee",offset:0,first:"S1E1"}]);
   assert.deepEqual(recap.lines.flatMap(l=>l.introductions),[]);
   assert.deepEqual(recap.lines.map(l=>l.text),["Mark arrives.","Mark wakes.","Mark walks."]);
-  assert.deepEqual(recap.credits.map(c=>c.episode),["S1E1","S1E2"]);
+  assert.deepEqual([...new Set(recap.credits.map(c=>c.episode))],["S1E1","S1E2"]);
   assert.doesNotMatch(JSON.stringify(recap),/company owner/);
 });
 
@@ -569,7 +569,7 @@ async function storyFixture(){
   const audit=await loadShow(root,"Severance");
   for(const source of Object.values(audit.episodes[3].sources)) source.text="Zorvia enters the Observatory.";
   const input=prepare(audit,{show:"Severance",season:1,episode:3,length:"standard"});
-  const notes=input.sources.map(s=>({episode:s.episode,notes:["Mark works.","Mark waits.","Mark returns."],cast:[]}));
+  const notes=input.sources.map(s=>({episode:s.episode,notes:["Mark works.","Mark waits.","Mark returns.","Mark leaves."],cast:[]}));
   const draft={
     premise:{text:"Mark works at Lumon.",episodes:["S1E1"]},
     seasons:[{season:1,paragraph:[
@@ -586,7 +586,7 @@ test("each note call sees just its episode, with no earlier or future passages",
   const result=await createNotes(input,1,async(stage,body)=>{
     assert.equal(stage,"notes");
     assert.equal(body.model,model);
-    assert.equal(body.messages[0].content[0].text,input.sources[1].passages.map(p=>p.text).join("\n"));
+    assert.equal(body.messages[0].content[0].text,input.sources[1].passages.map(p=>p.provider+": "+p.text).join("\n"));
     assert.doesNotMatch(JSON.stringify(body),/Zorvia|S1E1|S1E3|S1E4/);
     return notes[1];
   });
@@ -702,7 +702,7 @@ test("a whole-story correction receives the supported context without deleting l
   const result=await writeStory(input,notes,async(stage,request)=>{
     stages.push(stage);
     const context=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!);
-    assert.deepEqual(context.passages,input.sources.slice(stage==="check"?-1:-2).flatMap(s=>s.passages));
+    assert.deepEqual(context.passages,input.sources.slice(-2).flatMap(s=>s.passages));
     assert.doesNotMatch(JSON.stringify(request),/Zorvia|S1E4/);
     if(stage==="write") return draft;
     if(stage==="check"){
@@ -799,4 +799,27 @@ test("the earliest literal full name is preserved when it follows capitalized ti
   const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:1,episode:1,length:"standard"});
   assert.ok(input.sources[0].passages.some(p=>p.text.includes("DEA Agent Hank Schrader")));
   assert.deepEqual(input.laterNames("Hank Schrader"),[]);
+});
+
+test("a rewrite is rechecked and cannot publish a new unsupported ending",async()=>{
+  const {verifyRevision}=await import("./story");
+  const {input,story,notes}=await storyFixture();
+  const wrong={...story,whereYouLeftOff:"Mark takes a flight."};
+  const issue={index:3,supported:false,correction:"Mark leaves work."};
+  const all=[0,1,2,4].map(index=>({index,supported:true,correction:""}));
+  let calls=0;
+  const checked=await verifyRevision(input,notes,wrong,async(stage,body)=>{
+    assert.equal(stage,"check");
+    assert.doesNotMatch(JSON.stringify(body),/Zorvia|S1E4/);
+    const context=JSON.parse(body.messages[0].content[1].text.split("\n").at(-1)!);
+    if(!context.items[0].ending)return {checks:all};
+    assert.doesNotMatch(body.messages[0].content[0].text,/Episode notes:/);
+    return {checks:calls++?[{...issue,supported:true}]:[issue]};
+  });
+  assert.equal(calls,2);
+  assert.equal(checked.whereYouLeftOff,"Mark leaves work.");
+  calls=0;
+  await assert.rejects(verifyRevision(input,notes,wrong,async()=>({checks:calls++?[issue]:all})),/Unresolved/);
+  calls=0;
+  await assert.rejects(verifyRevision(input,notes,wrong,async()=>({checks:calls++?[{...issue,correction:"Mark meets Zorvia."}]:all})),/Unsafe/);
 });

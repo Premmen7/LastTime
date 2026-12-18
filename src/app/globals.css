@@ -199,3 +199,12 @@ dialog::backdrop{background:#040508bb;backdrop-filter:blur(6px)}
   .show-copy h1{font-size:26px}.selects{grid-template-columns:1fr}
 }
 @media(prefers-reduced-motion:reduce){*,*::after{transition:none!important;animation:none!important}}
+.catalogue-results {margin:0 0 30px}
+.catalogue-results p:not(:empty),.catalogue-results h3{margin-bottom:14px}
+.catalogue-results ul{padding:0;list-style:none}
+.catalogue-results li{border-bottom:1px solid var(--line);padding:9px 0;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.catalogue-results button,.catalogue-results a{padding:12px 0;color:var(--accent);flex-shrink:0}
+.catalogue-results button:disabled{opacity:.7}
+.sources details div{margin:14px 0}
+.sources details div a{display:block;padding:4px 0;overflow-wrap:anywhere}
+.sources details div b{display:block}

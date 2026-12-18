@@ -2,22 +2,29 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { database } from "./database";
 import type { Episode } from "./episode-options";
-import { findShow, sizes, type Choice, type Selection } from "./catalog";
+import { MIN_PLOT_WORDS } from "../../scripts/sources/parse";
+import { sizes, type Choice, type Selection } from "./catalog";
 
 const catalogEpisodes = unstable_cache(async (slug: string) => {
-  const { rows } = await database().query<{episodes: Episode[]}>(
-    "select episodes from lasttime.shows where slug=$1 and coverage>=0.8", [slug]);
+  const { rows } = await database().query<{episodes: (Episode & {words:number})[]}>(
+    "select episodes from lasttime.show_sources where slug=$1 and ready", [slug]);
   return rows[0]?.episodes ?? [];
-}, ["numbered-episodes"], { revalidate: 3600 });
+}, ["numbered-sources-v1"], { revalidate: 3600 });
 
 export async function numbered(slug: string) {
-  return findShow(slug) ? catalogEpisodes(slug) : [];
+  return /^[a-z0-9-]{1,100}$/.test(slug) ? catalogEpisodes(slug) : [];
+}
+
+export async function available(s:Selection){
+  const rows=await numbered(s.slug);
+  const stop=rows.findIndex(e=>e.season===s.season&&e.episode===s.episode);
+  return stop>=0&&rows.slice(0,stop+1).every(e=>e.words>=MIN_PLOT_WORDS);
 }
 
 export function validSelection(v: unknown): v is Selection {
   if (!v || typeof v !== "object") return false;
   const s = v as Selection;
-  return typeof s.slug === "string" && !!findShow(s.slug) &&
+  return typeof s.slug === "string" && /^[a-z0-9-]{1,100}$/.test(s.slug) &&
     Number.isSafeInteger(s.season) && s.season > 0 && Number.isSafeInteger(s.episode) && s.episode > 0;
 }
 

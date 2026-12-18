@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { collect, shows, wikipediaLicense, type Audit } from "./collect.js";
 import { report } from "./report.js";
 
+if(existsSync(".env.local"))process.loadEnvFile(".env.local");
 const dir = new URL("../../data/audit/", import.meta.url);
 await mkdir(dir, { recursive: true });
 const offline = process.argv.includes("--from-json");

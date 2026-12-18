@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
-import { cacheKey, findShow, showPath, sizes, type Recap, type Size } from "@/lib/catalog";
-import { episodeAt } from "@/lib/episodes";
+import { cacheKey, showPath, sizes, type Recap, type Size } from "@/lib/catalog";
+import { lookup } from "@/lib/library";
+import { unavailable } from "../../../../../scripts/recap/sources";
+import { available, episodeAt } from "@/lib/episodes";
 import { cached } from "@/lib/usage";
 import { Back, Poster } from "../../../ui";
 import RecapTabs from "./reader";
@@ -8,17 +10,17 @@ import RecapTabs from "./reader";
 type Props = { params: Promise<{slug: string; stop: string}>; searchParams: Promise<{length?: string}> };
 export async function generateMetadata({ params }: Props) {
   const {slug} = await params;
-  return { title: (findShow(slug)?.name ?? "Show") + " recap" };
+  return { title: ((await lookup(slug))?.name ?? "Show") + " recap" };
 }
 export default async function RecapPage({ params, searchParams }: Props) {
   const {slug, stop} = await params;
-  const show = findShow(slug);
+  const show = await lookup(slug);
   const match = /^s([1-9]\d*)e([1-9]\d*)$/.exec(stop);
   const length = (await searchParams).length ?? "standard";
   if (!show || !match || typeof length !== "string" || !Object.hasOwn(sizes, length)) notFound();
   const where = { slug, season: Number(match[1]), episode: Number(match[2]) };
   const choices = (Object.keys(sizes) as Size[]).map(length => ({ ...where, length }));
-  const [ep, copies] = await Promise.all([episodeAt(where), cached(choices.map(cacheKey))]);
+  const [ep, ready, copies] = await Promise.all([episodeAt(where), available(where), cached(choices.map(cacheKey))]);
   if (!ep) notFound();
   const saved: Partial<Record<Size, Recap>> = {};
   for (const choice of choices) {
@@ -33,6 +35,6 @@ export default async function RecapPage({ params, searchParams }: Props) {
         <p className="ai-label">AI-written recap</p>
         <p>Through S{ep.season}E{ep.episode} <i/> {ep.title}</p></div>
     </div>
-    <RecapTabs key={slug+stop+length} choice={{ ...where, length: length as Size }} saved={saved}/>
+    {ready ? <RecapTabs show={show} key={slug+stop+length} choice={{ ...where, length: length as Size }} saved={saved}/> : <p role="status">{unavailable}</p>}
   </section>;
 }

@@ -1,6 +1,6 @@
 // npx tsx scripts/recap/benchmark.ts --save [case numbers]
 import { appendFileSync, mkdirSync } from "node:fs";
-import type { Audit } from "../audit/collect";
+import { loadEvidence } from "../sources/storage";
 import { cacheKey, type Choice } from "../../src/lib/catalog";
 import { closeDatabase, database } from "../../src/lib/database";
 import { generateRecap } from "../../src/lib/recap-service";
@@ -24,12 +24,10 @@ async function main(){
   const ids=process.argv.slice(2).filter(a=>a!=="--save").map(Number);
   const selected=choices.filter((_,i)=>!ids.length || ids.includes(i+1));
   const db=database();
-  const {rows}=await db.query<{slug:string;audit:Audit}>(
-    "select slug,audit from lasttime.shows where slug=any($1::text[]) and coverage>=0.8",
-    [selected.map(q=>q.slug)]);
+
   await pool(selected,3,async q=>{
     const key=cacheKey(q);
-    const audit=rows.find(r=>r.slug===q.slug)!.audit;
+    const audit=await loadEvidence(q.slug);
     if(save && (await db.query("select 1 from lasttime.recaps where cache_key=$1",[key])).rowCount){
       console.log(key,"cached");return;
     }
