@@ -134,57 +134,46 @@ function Cast({people}: {people: Reminder[]}) {
   return <details>
     <summary>Also in the story</summary>
     <dl className="reminders" id={id}>{people.slice(0,expanded ? undefined : 5).map(c => <div key={c.name}>
-      <dt>{c.name}</dt>{" "}<dd>{c.description}
-        <small>Earliest mention in available episode summaries · {c.first}</small>
-      </dd>
+      <dt><Character person={c}/></dt>
+      <dd><small>Earliest mention in available episode summaries · {c.first}</small></dd>
     </div>)}</dl>
     {people.length>5 && <button className="cast-more" aria-expanded={expanded} aria-controls={id}
       onClick={()=>setExpanded(!expanded)}>{expanded ? "Show fewer" : "Show all"}</button>}
   </details>;
 }
 
-function paragraphs(lines:StoryLine[], detailed:boolean) {
-  const count = detailed ? Math.ceil(lines.length/5) : 1;
-  const size = Math.ceil(lines.length/count);
-  return Array.from({length:count},(_,i)=>lines.slice(i*size,(i+1)*size));
-}
-
 function RecapBody({choice, recap}: {choice: Choice; recap: Recap}) {
   const {premise, lines, others, credits} = recap;
-  const all = premise ? [premise, ...lines] : lines;
-  const highlight = lines.filter(line => line.tag === episodeId(choice)).at(-1);
+  const ending=recap.whereYouLeftOff ?? [];
+  const body=premise ? [premise,...lines] : lines;
+  const all=[...body,...ending];
   const groups = new Map<string, StoryLine[]>();
   for (const line of lines) {
-    if (line === highlight) continue;
-    const season = line.tag.slice(1, line.tag.indexOf("E"));
+    const season = String(line.season);
     if (!groups.has(season)) groups.set(season, []);
     groups.get(season)!.push(line);
   }
   return <>
     <ReadingTools choice={choice} lines={all}/>
     <article aria-label="Recap" className="story">
-      {choice.length === "short" ? <p><Prose lines={all.filter(line => line !== highlight)}/></p> : <>
+      {choice.length === "short" ? <p><Prose lines={body}/></p> : <>
         {premise && <p className="premise"><Prose lines={[premise]}/></p>}
-        {recap.skipsSubplots && <aside className="scope-note">We skip subplots that don&apos;t affect your next episode.</aside>}
         {Array.from(groups, ([season, points]) =>
           <section key={season} className="recap-season">
             <h2>Season {season}</h2>
-            {paragraphs(points,choice.length==="detailed").map((part,i)=>
-              <p key={i}><Prose lines={part}/></p>)}
+            <p><Prose lines={points}/></p>
           </section>)}
       </>}
-      {choice.length!=="short" && !groups.has(String(choice.season)) &&
-        <div className="recap-season"><h2>Season {choice.season}</h2></div>}
       <section className="left-off">
-        <h2><Icon name="bookmark" size={21}/>Before your next episode</h2>
-        {highlight ? <Prose lines={[highlight]}/> : "No verified summary was available for this episode."}
+        <h2><Icon name="bookmark" size={21}/>Where you left off</h2>
+        <Prose lines={ending}/>
       </section>
     </article>
     <footer className="sources">
       {!!others?.length && <Cast people={others}/>}
       <details>
         <summary>Episode tags</summary>
-        {all.map((line,i) => <p className="tagged" key={i}><b>{line.tag}</b>{line.text}</p>)}
+        {all.map((line,i) => <p className="tagged" key={i}><b>{line.episodes?.join(", ") ?? line.tag}</b>{line.text}</p>)}
       </details>
       <details><summary>Episode sources</summary>
         {credits.map(c=> <a key={c.episode} href={c.url} target="_blank" rel="noreferrer">

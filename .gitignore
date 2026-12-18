@@ -54,3 +54,4 @@ next-env.d.ts
 /data/reports.json*
 /data/recap-limits.json*
 /data/costs.json*
+/data/recap-test/*.jsonl.tmp

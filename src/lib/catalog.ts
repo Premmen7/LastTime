@@ -16,9 +16,9 @@ export const cacheKey = (q: Choice) => [q.length==="short" ? compactVersion : re
 export const showPath = (s: Selection) => "/show/" + s.slug + "?season=" + s.season + "&episode=" + s.episode;
 export const recapPath = (s: Selection) => "/show/" + s.slug + "/" + episodeId(s).toLowerCase();
 export type Reminder = { name: string; description: string; first: string };
-export type StoryLine = { tag: string; text: string; introductions?: (Reminder & {offset:number})[] };
+export type StoryLine = { tag: string; episodes?:string[]; season?:number; text: string; introductions?: (Reminder & {offset:number})[] };
 export type Recap = {
-  skipsSubplots?: boolean;
+  whereYouLeftOff?: StoryLine[];
   premise?: StoryLine;
   others?: Reminder[];
   lines: StoryLine[];

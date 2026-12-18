@@ -63,7 +63,16 @@ export function firstAppearances(episodes: Episode[]) {
   function indexText(text: string, index: number) {
     for (const line of plot(text).lines) {
       if (hints(line)) continue;
-      for (const term of names(line)) if (!first.has(term)) first.set(term, index);
+      for (const term of names(line)) {
+        if (!first.has(term)) first.set(term,index);
+        // A title or employer can be part of the capitalized span. Index
+        // the literal full name inside it too, without guessing aliases.
+        const words=term.split(" ");
+        for(let i=1;i<words.length-1;i++){
+          const suffix=words.slice(i).join(" ");
+          if(!first.has(suffix)) first.set(suffix,index);
+        }
+      }
     }
   }
   episodes.forEach((ep, i) => {
@@ -88,7 +97,7 @@ export function prepare(audit: Audit, stop: Stop) {
   const first = timelines.get(audit) ?? firstAppearances(episodes);
   timelines.set(audit, first);
   // This predicate stays local. Future names never enter JSON or a model prompt.
-  const laterNames = (text: string) => names(text).filter(term => (first.get(term) ?? -1) > end);
+  const laterNames = (text: string, at = end) => names(text).filter(term => (first.get(term) ?? -1) > Math.min(at,end));
   const dropped: { episode: string; reason: string; sentence?: number }[] = [];
   const sources = episodes.slice(0, end + 1).map(ep => {
     const episode = tag(ep);

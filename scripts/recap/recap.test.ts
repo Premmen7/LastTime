@@ -9,13 +9,13 @@ import { fileURLToPath } from "node:url";
 import { check, coveragePlan, defaultChecker, cost, generate, render, review, seasonOf, model, sonnet, type Ask, type Verdict } from "./engine";
 import { loadShow, names, prepare, tag, type Input } from "./sources";
 import { completeStory, evaluate, evaluatePlot, fresh, storyPoints, verifyStory } from "./pipeline";
-import { annotate, explicitJobs, identify, introduce, inventory } from "./characters";
+import { annotate, identify, introduce, inventory } from "./characters";
 import { BudgetStop, Ledger, maximum } from "./budget";
 import { suite } from "./suite";
-import { compactDocument, presentSaved, recapDocument, storyContent } from "../../src/lib/recap-service";
-import { recapVersion } from "../../src/lib/recap-version";
-import { shortSelection, keepsTurns, pivotalDeaths, groundPoint, publishStory, relationships, rescueShort, selectBeats } from "./story";
-import { storyRequest } from "./engine";
+import { presentStory } from "../../src/lib/recap-service";
+import { assemble, guard, writeStory, type Story } from "./story";
+import { provider, storyRequest } from "./messages";
+import { createNotes, validateNotes } from "./notes";
 import { isRole } from "./characters";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -23,281 +23,18 @@ const verdict = (id: number, evidence: string[]): Verdict => ({
   id, complete: true, likelySpoiler: false, claims: [{ claim: "test", supported: true, evidence, reason: "Fixture" }],
 });
 
-test("the Haiku cache prefix is stable and costs include reads and writes",()=>{
-  const passages=[{id:"S1E1.1",text:"Mark works."}];
-  const draft=storyRequest("generate","draft",{passages,through:"S1E1"},"standard");
-  const roles=storyRequest("cast","verify",{passages,roles:[]},"standard");
-  assert.deepEqual(draft.messages[0].content[0],roles.messages[0].content[0]);
-  assert.deepEqual(draft.output_config,roles.output_config);
-  assert.equal(roles.messages[0].content[0].cache_control?.type,"ephemeral");
-  const usage={input_tokens:1000,output_tokens:500,cache_creation_input_tokens:2000,cache_read_input_tokens:1000};
-  assert.equal(cost(usage,sonnet),0.0121);
-  assert.equal(cost(usage,model),0.00061);
-});
-
-test("new stories exclude future evidence and run at most one combined repair",async()=>{
-  for (const length of ["short","standard","detailed"] as const) {
-    const data = await loadShow(root,"Severance");
-    data.episodes[2].sources.wikipedia.text="Zorvia enters the forbidden room.";
-    const input=prepare(data,{show:"Severance",season:1,episode:2,length});
-    const run=fresh(input);
-    const calls:string[]=[];
-    const ask:Ask=async(stage,system,payload)=>{
-      calls.push(stage);
-      assert.doesNotMatch(JSON.stringify([system,payload]),/Zorvia|forbidden room|S1E3/);
-      if(stage==="generate") return {premise:"Mark works at Lumon.",alternative:"",points:[
-        {episode:"S1E1.1",text:"Mark arrives."},{episode:"S1E2",text:"Mark waits."},
-        {episode:"S1E2",text:"Mark leaves."},{episode:"S1E3",text:"Zorvia comes."},
-        {episode:"S1E2",text:"Zorvia waits."}],
-        cast:[{name:"Mark",episode:"S1E1",aliases:["Mark Scout"],description:"a Lumon employee"}]};
-      if(stage==="cast") return {roles:[{id:0,ref:"S1E1.1"}]};
-      const {points}=payload as {points:{id:number;episode:string}[]};
-      return {verdicts:points.map(p=>({id:p.id,claims:["Mark acts|"+p.episode+".1"],issue:"supported"})),
-        coherent:false,safe:true,ending:true};
-    };
-    await publishStory(input,run,sonnet,()=>ask,()=>{});
-    assert.equal(run.results[sonnet]?.recap,undefined);
-    assert.deepEqual(calls,length==="short" ? ["generate","check"] :
-      ["generate","check","cast","generate","check","cast"]);
-  }
-});
-
-test("short publishes only checked story and roles in two calls, with the partnership before Tuco",async()=>{
-  const q={slug:"breaking-bad",season:2,episode:2,length:"short" as const};
-  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
-  const run=fresh(input);
-  const calls:string[]=[];
-  const ask:Ask=async(stage,_system,payload)=>{
-    calls.push(stage);
-    if(stage==="generate") return {premise:"Walt starts cooking.",alternative:"",points:[
-      {episode:"S1E1",text:"Walt proposes a partnership."},
-      {episode:"S2E2",text:"Tuco attacks Jesse."},
-      {episode:"S2E2",text:"Jesse shoots Tuco."},
-      {episode:"S2E2",text:"An unverified detail."},
-      {episode:"S2E2",text:"Walt and Jesse run into the desert."}],
-      cast:[{name:"Tuco",episode:"S2E2",aliases:[],description:"a school teacher"}]};
-    const {points}=payload as {points:{id:number;episode:string;text:string}[]};
-    return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],
-      issue:/unverified|school teacher/.test(p.text) ? "unsupported" : "supported"})),
-      coherent:true,safe:true,ending:true,turnsComplete:true};
-  };
-  await publishStory(input,run,sonnet,()=>ask,()=>{});
-  const {recap}=recapDocument(q,input,run);
-  assert.deepEqual(calls,["generate","check"]);
-  assert.doesNotMatch(recap.premise!.text,/cook/);
-  assert.match(recap.lines[0].text,/teams up with Jesse Pinkman/);
-  assert.equal(recap.lines[0].introductions[0].description,"Walt's former student");
-  assert.doesNotMatch(JSON.stringify(recap),/unverified|school teacher/);
-});
-
-test("the marriage and photo reveal are anchored only with available evidence",async()=>{
-  const show=await loadShow(root,"Severance");
-  for (const episode of [8,9]) {
-    const input=prepare(show,{show:"Severance",season:1,episode,length:"standard"});
-    const beats=selectBeats(input,[],[]);
-    if(episode===8) assert.deepEqual(beats,[]);
-    else {
-      assert.match(beats[0].text,/wife Gemma/);
-      assert.match(beats[1].text,/Ms. Casey to be Gemma/);
-      assert.equal(beats[1].episode,"S1E9");
-    }
-  }
-});
-
-test("a short cited passage preserves the observer and the subject of an action before checking",async()=>{
-  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:2,episode:2,length:"standard"});
-  const end=groundPoint(input,{episode:"S2E2.10",text:"Walt and Jesse flee as Hank watches."});
-  assert.match(end.text,/^Seeing Hank from a distance, Walt and Jesse/);
-  const order=groundPoint(input,{episode:"S2E1.10",text:"Tuco orders Walt into the car after finding Jesse held at gunpoint."});
-  assert.equal(order.text,"Tuco orders Walt to get in the car and they drive away.");
-  assert.equal(order.episode,"S2E1");
-  const outside={episode:"S2E3.1",text:"Walt and Jesse leave while Hank watches."};
-  assert.equal(groundPoint(input,outside),outside);
-});
-
-test("one missing season boundary gets only one local audit with the whole retained story",async()=>{
-  const q={slug:"breaking-bad",season:2,episode:2,length:"standard" as const};
-  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
-  for(const accept of [true,false]){
-    const run=fresh(input);
-    const calls:string[]=[];
-    const ask:Ask=async(stage,_system,payload)=>{
-      calls.push(stage);
-      if(stage==="generate") return {premise:"Walt starts cooking.",alternative:"",points:[
-        {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
-        {episode:"S2E2",text:"Jesse shoots Tuco."},
-        {episode:"S2E2",text:"Walt and Jesse run into the desert."}],cast:[]};
-      if(stage==="cast") return {roles:[]};
-      const {points,passages,finalStory}=payload as {points:{id:number;episode:string}[];passages:{id:string}[];finalStory?:unknown[]};
-      if(finalStory) {
-        assert.equal(finalStory.length,6);
-        assert.equal(points.length,1);
-        assert.equal(points[0].episode,"S1E7");
-        assert.ok(passages.every(p=>p.id.startsWith("S1E7.")));
-      }
-      return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],issue:"supported"})),
-        coherent:!finalStory || accept,safe:true,ending:true};
-    };
-    await publishStory(input,run,sonnet,()=>ask,()=>{});
-    assert.deepEqual(calls,["generate","check","cast","check"]);
-    assert.equal(!!run.results[sonnet]!.recap,accept);
-    if(accept) assert.ok(recapDocument(q,input,run).recap.lines.some(row=>row.tag==="S1E7"));
-  }
-});
-
-test("a rejected ending gets a checked replacement after the last supported event",async()=>{
-  const q={slug:"breaking-bad",season:2,episode:2,length:"standard" as const};
-  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
-  const run=fresh(input);
-  const calls:string[]=[];
-  const ask:Ask=async(stage,_system,payload)=>{
-    calls.push(stage);
-    if(stage==="generate") return {premise:"",alternative:"",points:[
-      {episode:"S1E7",text:"Walt and Jesse steal methylamine."},
-      {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
-      {episode:"S2E2",text:"Jesse shoots Tuco."},
-      {episode:"S2E2",text:"Unverified ending."}],cast:[]};
-    if(stage==="cast") return {roles:[]};
-    const {points,finalStory}=payload as {points:{id:number;episode:string;text:string}[];finalStory?:unknown[]};
-    if (finalStory) assert.doesNotMatch(JSON.stringify(finalStory),/Unverified/);
-    return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],
-      issue:p.text.includes("Unverified")?"unsupported":"supported"})),
-      coherent:true,safe:true,ending:!!finalStory};
-  };
-  await publishStory(input,run,sonnet,()=>ask,()=>{});
-  const {recap}=recapDocument(q,input,run);
-  assert.deepEqual(calls,["generate","check","cast","check"]);
-  assert.equal(recap.lines.at(-2)!.text,"Jesse shoots Tuco.");
-  assert.equal(recap.lines.at(-1)!.text,input.sources.at(-1)!.passages.at(-1)!.text);
-});
-
-test("a late short can reuse a matching Standard without a sentence per old season",async()=>{
-  const q={slug:"breaking-bad",season:4,episode:10,length:"short" as const};
-  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
-  const points=["S1E1","S1E1","S4E9","S4E10"].map((episode,i)=>({episode,text:["Walt teaches.","Walt and Jesse team up.","Jesse fights Walt.","Jesse helps Mike escape."][i]}));
-  const standard={...q,length:"standard" as const,version:recapVersion,verified:{points,compact:points,characters:[]}};
-  const compact=compactDocument(q,input,standard);
-  assert.equal(compact?.recap.lines.at(-1)?.tag,"S4E10");
-  assert.equal(compact?.usd,0);
-  assert.equal(compactDocument(q,input,{...standard,episode:11}),undefined);
-  assert.equal(compactDocument(q,input,{...standard,version:"old"}),undefined);
-  assert.equal(compactDocument(q,input,{...standard,verified:{points:[...points,{episode:"S4E11",text:"Future."}],characters:[]}}),undefined);
-});
-
-test("a missing late short ending can be checked without a second draft",async()=>{
-  const q={slug:"breaking-bad",season:4,episode:10,length:"short" as const};
-  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
-  const run=fresh(input);
-  const calls:string[]=[];
-  await rescueShort(input,run,sonnet,()=>async(stage,_,payload)=>{
-    calls.push(stage);
-    assert.doesNotMatch(JSON.stringify(payload),/S4E11|S5E1/);
-    const {points}=payload as {points:{episode:string;id:number}[]};
-    return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],issue:"supported"})),
-      coherent:true,safe:true,ending:true,turnsComplete:true};
-  },()=>{});
-  assert.deepEqual(calls,["check"]);
-  assert.equal(recapDocument(q,input,run).recap.lines.at(-1)?.tag,"S4E10");
-});
-
-test("first mention roles preserve offsets and flashbacks use sentence case",async()=>{
-  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:4,episode:10,length:"standard"});
-  const points=[{episode:"S4E10",text:"Hank, Jane, No-Doze, Hector and Max."}];
-  const {cast,bridge}=relationships(input,points);
-  assert.match(bridge[0].text,/Jesse and Jane/);
-  const line=storyContent(input,{hasPremise:false,points},{characters:cast,missing:[],reviews:[]},true).lines[0];
-  assert.equal(line.introductions.length,5);
-  for(const p of line.introductions){
-    assert.equal(line.text.slice(p.offset,p.offset+p.name.length),p.name);
-    assert.ok(line.text.includes(p.description));
-  }
-  assert.match(groundPoint(input,{episode:"S4E8.8",text:"At Don Eladio's instruction, Hector shoots Max."}).text,/In a flashback, at Don/);
-});
-
-test("explicit occupations fill gaps only after the supporting passage",async()=>{
-  const audit=await loadShow(root,"Breaking Bad");
-  const points=[{episode:"S2E8",text:"Saul helps Walt."}];
-  for(const episode of [7,8]){
-    const input=prepare(audit,{show:"Breaking Bad",season:2,episode,length:"standard"});
-    const jobs=explicitJobs(input,points,[]);
-    assert.deepEqual(jobs.map(c=>c.description),episode===7?[]:["a lawyer"]);
-    assert.deepEqual(explicitJobs(input,points,jobs),[]);
-  }
-});
-
-test("short first mentions restore Mike from in-range evidence and connect the leads to the stop",async()=>{
-  const q={slug:"breaking-bad",season:5,episode:8,length:"short" as const};
-  const data=await loadShow(root,q.slug);
-  const input=prepare(data,{...q,show:q.slug});
-  const points=[
-    {episode:"S1E1",text:"Walter White teaches chemistry."},
-    {episode:"S1E1",text:"Walt and Jesse team up."},
-    {episode:"S5E7",text:"Walt meets Mike."},
-    {episode:"S5E8",text:"Skyler returns."},
-    {episode:"S5E8",text:"Walt talks about Mike."}];
-  const compact=[points[0],points[1],{episode:"S4E13",text:"An explosion kills Gus."},
-    {...points[2],text:"Later, Walt meets Mike."},points[4]];
-  const characters=[{name:"Mike",aliases:[],first:"S2E13",description:"Walt's former associate",episode:"S5E7"}];
-  const result=compactDocument(q,input,{...q,length:"standard",version:recapVersion,verified:{points,compact,characters}});
-  assert.equal(compactDocument(q,input,{...q,length:"standard",version:recapVersion,
-    verified:{points,compact:compact.filter(p=>p.episode!=="S4E13"),characters}}),undefined);
-  assert.match(result!.recap.lines[2].text,/Later, Walt meets Mike \(Walt's former associate\)/);
-  assert.equal(result!.recap.lines.flatMap(l=>l.introductions).filter(c=>c.name==="Mike").length,1);
-  const earlier=prepare(data,{...q,season:2,episode:12,show:q.slug});
-  assert.equal(explicitJobs(earlier,points,[]).some(c=>c.name==="Mike"),false);
-});
-
-test("possessive introductions keep the verified role and avoid repeating the subject",async()=>{
-  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:4,episode:10,length:"standard"});
-  const victor=identify(input,{name:"Victor",aliases:[],episode:"S4E1",description:"Gus's henchman"})!;
-  const points=[{episode:"S4E1",text:"Gus slits Victor's throat."}];
-  const line=storyContent(input,{hasPremise:false,points},{characters:[victor],missing:[],reviews:[]},true).lines[0];
-  assert.equal(line.text,"Gus slits his henchman Victor's throat.");
-  assert.equal(line.introductions[0].description,"Gus's henchman");
-  assert.equal(line.text.slice(line.introductions[0].offset).startsWith("Victor"),true);
-});
-
-test("explicit first mentions include named occupations, appositives and relationships",async()=>{
-  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:4,episode:10,length:"detailed"});
-  const people=explicitJobs(input,[{episode:"S4E10",text:"Emilio, Gretchen, Elliott, and Jane."}],[]);
-  assert.deepEqual(people.map(p=>p.description),["a cook/dealer","Walt's former colleague","Walt's former fiancée","Jesse's romantic partner"]);
-});
-
-test("a saved boundary sentence still needs a new passage and flow verdict",async()=>{
-  const q={slug:"breaking-bad",season:2,episode:2,length:"standard" as const};
-  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
-  const run=fresh(input);
-  const prior={episode:"S1E7",text:"Walt and Jesse steal methylamine."};
-  let checked=false;
-  const ask:Ask=async(stage,_system,payload)=>{
-    if(stage==="generate") return {premise:"",alternative:"",points:[
-      {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
-      {episode:"S2E2",text:"Jesse shoots Tuco."},
-      {episode:"S2E2",text:"Walt and Jesse run into the desert."}],cast:[]};
-    if(stage==="cast") return {roles:[]};
-    const {points,finalStory}=payload as {points:{id:number;episode:string;text:string}[];finalStory?:unknown[]};
-    if(finalStory) {
-      assert.equal(points[0].text,prior.text);
-      checked=true;
-    }
-    return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],issue:"supported"})),
-      coherent:true,safe:!finalStory,ending:true};
-  };
-  await publishStory(input,run,sonnet,()=>ask,()=>{},async episode=>episode===prior.episode?prior:undefined);
-  assert.ok(checked);
-  assert.equal(run.results[sonnet]?.recap,undefined);
-});
-
-test("saved and fresh introductions keep only the role and compact bridges omit secondary actions",()=>{
-  const points=["Walt teaches.","Walt joins Jesse.","Later, Walt confronts Jesse, and the two fight.","Jesse visits Gale."].map(text=>({text,episode:"S1E1"}));
-  const characters=[{name:"Gale",aliases:[],episode:"S1E1",first:"S1E1",description:"lab assistant replaced Walt's team"}];
-  const short=presentSaved({points,characters},true);
-  assert.equal(short.lines[1].text,"Later, Walt confronts Jesse.");
-  const withDeath=points.map((p,i)=>i===2 ? {...p,text:"Later, Walt confronts Jesse, and he kills Gus."} : p);
-  assert.equal(presentSaved({points:withDeath,characters},true).lines[1].text,withDeath[2].text);
-  assert.equal(short.lines[2].text,"Jesse visits Gale (lab assistant).");
-  assert.equal(presentSaved({points,characters}).lines[1].text,points[2].text);
-});
+// Older research pipeline fixtures still verify the source boundary and
+// verdict logic. Feed their checked output through the current renderer.
+function researchStory(input:Input,run:ReturnType<typeof fresh>){
+  const outcome=run.results[defaultChecker]!;
+  const [premise,...plot]=storyPoints(input,outcome).points;
+  const ending=plot.pop()!;
+  const story={premise:premise.text,seasons:[{season:1,paragraph:plot.map(p=>p.text).join(" ")}],
+    whereYouLeftOff:ending.text,cast:outcome.guide!.characters.map(c=>({name:c.name,role:c.description})),
+    sentenceEpisodes:[premise,...plot,ending].map(p=>[p.episode])};
+  const recap=presentStory(input,story);
+  return {...recap,lines:[...recap.lines,...recap.whereYouLeftOff!]};
+}
 
 test("role popovers span the full first name and avoid event descriptions",()=>{
   const walt={name:"Walt",aliases:["Walter White"],episode:"S1E1",first:"S1E1",description:"a chemistry teacher"};
@@ -457,7 +194,7 @@ test("future data and invented forward references never reach subsequent calls o
     return {verdicts:points.map(p=>verdict(p.id,[p.episode+".1"]))};
   };
   const result = await evaluate(input,run,sonnet,ask,async()=>{},()=>{},true);
-  const {recap} = recapDocument(choice,input,run);
+  const recap = researchStory(input,run);
   assert.deepEqual(calls,["generate","check","generate","check","flow","cast","check"]);
   assert.doesNotMatch(JSON.stringify([payloads,recap]),/Zorvia|Observatory|FutureSource|ForwardDraft|S1E3|Mark returns next season/);
   assert.equal(recap.lines.length,3);
@@ -620,7 +357,7 @@ test("the cached story preserves checked wording and introduces a person once ac
     return {verdicts:[verdict(0,["S1E1.1"]),verdict(1,["S1E1.1"]),verdict(2,["S1E2.1"]),verdict(3,["S1E1.1"])]};
   };
   await evaluate(input,run,defaultChecker,ask,async()=>{});
-  const {recap} = recapDocument(choice,input,run);
+  const recap = researchStory(input,run);
   assert.equal(recap.premise?.text,"Mark works at Lumon.");
   assert.deepEqual(recap.premise?.introductions,[{name:"Mark",description:"a Lumon employee",offset:0,first:"S1E1"}]);
   assert.deepEqual(recap.lines.flatMap(l=>l.introductions),[]);
@@ -792,62 +529,6 @@ test("the default live checker rejects all seven planted errors and accepts thei
   }
 });
 
-test("cast list includes introduced Jane and only one-line, nonempty roles at the stop",async()=>{
-  const audit=await loadShow(root,"Breaking Bad");
-  const points=[{episode:"S4E10",text:"Jane and Mike."}];
-  for(const [season,episode,expected] of [[2,13,"a private investigator"],[4,10,"Gus's associate"]] as const){
-    const input=prepare(audit,{show:"Breaking Bad",season,episode,length:"standard"});
-    const characters=relationships(input,points).cast;
-    const {others}=presentSaved({points,characters});
-    assert.equal(others.find(c=>c.name==="Mike")?.description,expected);
-    assert.match(others.find(c=>c.name==="Jane")!.description,/Jesse/);
-    for(const person of others) assert.match(person.description,/^[^\r\n]*\S[^\r\n]*$/);
-  }
-});
-
-test("a verified edit must retain the pivotal death between Gale and Hank, only after the explosion",async()=>{
-  const audit=await loadShow(root,"Breaking Bad");
-  const earlier=prepare(audit,{show:"Breaking Bad",season:4,episode:10,length:"short"});
-  assert.deepEqual(pivotalDeaths(earlier),[]);
-  const input=prepare(audit,{show:"Breaking Bad",season:5,episode:8,length:"short"});
-  const plot=[{episode:"S3E13",text:"Jesse shoots Gale."},{episode:"S5E8",text:"Hank realizes Walt is Heisenberg."}];
-  assert.ok(!keepsTurns(input,plot));
-  assert.ok(!keepsTurns(input,[{episode:"S4E13",text:"Walt attempts to kill Gus."}]));
-  const selected=shortSelection(input,{episode:"S1E1",text:"Walt teaches."},[
-    {episode:"S1E1",text:"Walt and Jesse cook meth."},...plot]);
-  assert.deepEqual(selected.map(p=>p.episode),["S1E1","S3E13","S4E13","S5E8"]);
-  assert.match(selected[2].text,/kills Gus/);
-  assert.ok(keepsTurns(input,[plot[0],{episode:"S4E13",text:"The explosion kills Gus."},plot[1]]));
-});
-
-test("combined review can veto the short edit without discarding a supported Standard",async()=>{
-  const q={slug:"breaking-bad",season:2,episode:2,length:"standard" as const};
-  const input=prepare(await loadShow(root,q.slug),{...q,show:q.slug});
-  for(const turnsComplete of [false,true]) {
-    const run=fresh(input);
-    const ask:Ask=async(stage,system,payload)=>{
-      assert.doesNotMatch(JSON.stringify(payload),/S2E3|S4E13/);
-      if(stage==="generate") return {premise:"",alternative:"",compact:[
-        {episode:"S1E1",text:"Walt and Jesse team up."},
-        {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
-        {episode:"S2E2",text:"Walt and Jesse run into the desert."}],points:[
-        {episode:"S1E7",text:"Walt and Jesse steal methylamine."},
-        {episode:"S2E1",text:"Walt and Jesse fear Tuco."},
-        {episode:"S2E2",text:"Walt and Jesse run into the desert."}],cast:[]};
-      if(stage==="cast") return {roles:[]};
-      assert.match(system,/deaths, betrayals and identity reveals/);
-      const {points}=payload as {points:{id:number;episode:string}[]};
-      return {verdicts:points.map(p=>({id:p.id,claims:["test|"+p.episode+".1"],issue:"supported"})),
-        coherent:true,safe:true,ending:true,turnsComplete};
-    };
-    await publishStory(input,run,sonnet,()=>ask,()=>{});
-    const saved=recapDocument(q,input,run);
-    const short=compactDocument({...q,length:"short"},{...input,stop:{...input.stop,length:"short"}},saved);
-    assert.equal(!!short,turnsComplete);
-    if(short) assert.equal(short.usd,0);
-  }
-});
-
 test("budget reserves full concurrent calls before payment and counts failed attempts",()=>{
   const ledger=new Ledger();
   const first=ledger.start("one","test");
@@ -881,4 +562,241 @@ test("resuming preserves paid costs and outstanding reservations across a restar
     unlinkSync(path);
     rmdirSync(dir);
   }
+});
+
+// Narrative pipeline regressions. Model responses are local fixtures.
+async function storyFixture(){
+  const audit=await loadShow(root,"Severance");
+  for(const source of Object.values(audit.episodes[3].sources)) source.text="Zorvia enters the Observatory.";
+  const input=prepare(audit,{show:"Severance",season:1,episode:3,length:"standard"});
+  const notes=input.sources.map(s=>({episode:s.episode,notes:["Mark works.","Mark waits.","Mark returns."],cast:[]}));
+  const draft={
+    premise:{text:"Mark works at Lumon.",episodes:["S1E1"]},
+    seasons:[{season:1,paragraph:[
+      {text:"Mark's decision changes his work.",episodes:["S1E1","S1E2"]},
+      {text:"Mark returns to the office.",episodes:["S1E3"]}]}],
+    whereYouLeftOff:[{text:"Mark leaves the office.",episodes:["S1E3"]}],
+    cast:[{name:"Mark",role:"a Lumon employee"}],
+  };
+  return {draft,input,notes,story:assemble(draft)};
+}
+
+test("each note call sees just its episode, with no earlier or future passages",async()=>{
+  const {input,notes}=await storyFixture();
+  const result=await createNotes(input,1,async(stage,body)=>{
+    assert.equal(stage,"notes");
+    assert.equal(body.model,model);
+    assert.equal(body.messages[0].content[0].text,input.sources[1].passages.map(p=>p.text).join("\n"));
+    assert.doesNotMatch(JSON.stringify(body),/Zorvia|S1E1|S1E3|S1E4/);
+    return notes[1];
+  });
+  assert.deepEqual(result,notes[1]);
+});
+
+test("invalid or out-of-range episode notes never enter a writer prompt",async()=>{
+  const {input,notes}=await storyFixture();
+  assert.throws(()=>validateNotes(input,1,{...notes[1],notes:["Mark waits."]}));
+  assert.throws(()=>validateNotes(input,1,{...notes[1],cast:[{name:"Zorvia",role:"an employee"}]}));
+  await assert.rejects(writeStory(input,[...notes,{...notes[0],episode:"S1E4"}],async()=>assert.fail()),/Wrong notes/);
+});
+
+test("two invalid note replies stop without making a third call",async()=>{
+  const {input,notes}=await storyFixture();
+  let n=0;
+  await assert.rejects(createNotes(input,0,async()=>{n++;return {...notes[0],notes:[]};}),/Invalid episode/);
+  assert.equal(n,2);
+});
+
+test("the notes cache prefix and schema stay identical between writer, reviewer and correction",()=>{
+  const requests=(["write","check","fix"] as const).map(stage=>storyRequest(stage,stage,"evidence",{},"standard"));
+  for(const request of requests){
+    assert.equal(request.model,sonnet);
+    assert.equal(request.thinking.type,"adaptive");
+    assert.equal(request.fallbacks,"default");
+    assert.equal(request.messages[0].content[0].cache_control?.type,"ephemeral");
+    assert.deepEqual(request.messages[0].content[0],requests[0].messages[0].content[0]);
+    assert.deepEqual(request.output_config.format,requests[0].output_config.format);
+  }
+  assert.deepEqual(requests.map(r=>r.output_config.effort),["medium","low","medium"]);
+  const usage={input_tokens:1000,output_tokens:500,cache_creation_input_tokens:2000,cache_read_input_tokens:1000};
+  assert.equal(cost(usage,sonnet),0.0121);
+  assert.equal(cost(usage,model),0.00061);
+});
+
+test("first mentions and possessives are verbatim with no inserted role labels",async()=>{
+  const {input,story}=await storyFixture();
+  const result=presentStory(input,story);
+  assert.equal(result.premise?.text,story.premise);
+  assert.equal(result.lines.map(l=>l.text).join(" "),story.seasons[0].paragraph);
+  assert.equal(result.premise?.introductions?.[0].description,story.cast[0].role);
+  assert.equal(result.lines.flatMap(l=>l.introductions).length,0);
+});
+
+test("whereYouLeftOff uses the dedicated stop ending even with other stop lines",async()=>{
+  const {input,story}=await storyFixture();
+  const result=presentStory(input,story);
+  assert.equal(result.whereYouLeftOff?.[0].text,story.whereYouLeftOff);
+  assert.equal(result.lines.at(-1)?.text,"Mark returns to the office.");
+  story.sentenceEpisodes[3]=["S1E2"];
+  assert.throws(()=>presentStory(input,story),/citation/);
+});
+
+test("a two-sentence ending retains both sentences and their original citations",async()=>{
+  const {input,draft}=await storyFixture();
+  draft.whereYouLeftOff.push({text:"Mark takes a walk.",episodes:["S1E3"]});
+  const result=presentStory(input,assemble(draft));
+  assert.deepEqual(result.whereYouLeftOff?.map(l=>l.text),draft.whereYouLeftOff.map(s=>s.text));
+  assert.deepEqual(result.lines[0].episodes,["S1E1","S1E2"]);
+});
+
+test("the local guard rejects later characters anywhere in prose, roles or cast names",async()=>{
+  const {input,story}=await storyFixture();
+  for(const bad of [
+    {...story,premise:"Mark visits Zorvia."},
+    {...story,seasons:[{season:1,paragraph:"Zorvia arrives."}]},
+    {...story,whereYouLeftOff:"Mark meets Zorvia."},
+    {...story,cast:[{name:"Zorvia",role:"an employee"}]},
+    {...story,cast:[{name:"Mark",role:"Zorvia's neighbor"}]},
+    {...story,cast:[{name:"Mark",role:"the boss next season"}]},
+  ])assert.throws(()=>presentStory(input,bad),/Unsafe/);
+});
+
+test("the guard fails closed on later episode codes and missing citation arrays",async()=>{
+  const {input,story}=await storyFixture();
+  for(const ids of [["S1E4"],[],["S1E2","S1E4"]]){
+    story.sentenceEpisodes[1]=ids;
+    assert.ok(guard(input,story));
+  }
+  story.sentenceEpisodes.pop();
+  assert.ok(guard(input,story));
+});
+
+test("a spoiler retries once without forwarding the rejected text",async()=>{
+  const {input,draft,notes}=await storyFixture();
+  const stages:string[]=[];
+  const result=await writeStory(input,notes,async(stage,request)=>{
+    stages.push(stage);
+    assert.doesNotMatch(JSON.stringify(request),/Zorvia|S1E4|Observatory/);
+    if(stage==="write") return {...draft,cast:[{name:"Zorvia",role:"a manager"}]};
+    if(stage==="check") return {problems:[]};
+    const safe=structuredClone(draft);
+    safe.seasons[0].paragraph[0].text="Mark's decision changes his work "+Array(170).fill("today").join(" ")+".";
+    return safe;
+  });
+  assert.deepEqual(stages,["write","fix","check"]);
+  assert.equal(result.premise,draft.premise.text);
+});
+
+test("two unsafe drafts fail without a checker call or cacheable result",async()=>{
+  const {input,notes,draft}=await storyFixture();
+  let n=0;
+  await assert.rejects(writeStory(input,notes,async()=>{
+    n++;return {...draft,premise:{text:"Zorvia returns.",episodes:["S1E1"]}};
+  }),/Unsafe/);
+  assert.equal(n,2);
+});
+
+test("a whole-story correction receives the supported context without deleting lines",async()=>{
+  const {input,notes,draft}=await storyFixture();
+  const stages:string[]=[];
+  const result=await writeStory(input,notes,async(stage,request)=>{
+    stages.push(stage);
+    const context=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!);
+    assert.deepEqual(context.passages,input.sources.slice(stage==="check"?-1:-2).flatMap(s=>s.passages));
+    assert.doesNotMatch(JSON.stringify(request),/Zorvia|S1E4/);
+    if(stage==="write") return draft;
+    if(stage==="check"){
+      assert.deepEqual(context.draft,assemble(draft));
+      return {problems:[{type:"confusing jump",problem:"Missing setup",fix:"Connect the two actions."},
+        {type:"spoiler",problem:"Zorvia",fix:"Describe S1E4."}]};
+    }
+    assert.deepEqual(context.retry.draft,assemble(draft));
+    return {...draft,premise:{text:"Mark works for Lumon.",episodes:["S1E1"]}};
+  });
+  assert.deepEqual(stages,["write","check","fix"]);
+  assert.deepEqual(result.seasons,assemble(draft).seasons);
+});
+
+test("a correction with a later character cannot be published",async()=>{
+  const {input,draft,notes}=await storyFixture();
+  await assert.rejects(writeStory(input,notes,async stage=>{
+    if(stage==="check")return {problems:[{type:"wrong person",problem:"Incorrect name",fix:"Correct name"}]};
+    return stage==="write" ? draft : {...draft,cast:[{name:"Zorvia",role:"a manager"}]};
+  }),/Unsafe/);
+});
+
+test("cast entries all have nonempty one-line descriptions",async()=>{
+  const {input,story}=await storyFixture();
+  for(const role of ["","  ","two\nlines"]){
+    assert.throws(()=>presentStory(input,{...story,cast:[{name:"Mark",role}]}),/Unsafe/);
+  }
+  const cast=presentStory(input,story).others!;
+  assert.ok(cast.length && cast.every(c=>c.description.trim()));
+});
+
+test("one season paragraph is required for each season except the single short paragraph",async()=>{
+  const {story}=await storyFixture();
+  const audit=await loadShow(root,"Severance");
+  const input=prepare(audit,{show:"Severance",season:2,episode:1,length:"standard"});
+  story.sentenceEpisodes[3]=["S2E1"];
+  assert.ok(guard(input,story));
+  story.seasons.push({season:2,paragraph:"Mark returns."});
+  story.sentenceEpisodes.push(["S2E1"]);
+  assert.equal(guard(input,story),undefined);
+});
+
+test("the 30-second word budget includes both premise and stop box",async()=>{
+  const {input,story}=await storyFixture();
+  input.stop.length="short";
+  for(const count of [59,60,90,91]){
+    const body=Array(count-8).fill("word").join(" ")+".";
+    const short:Story={...story,seasons:[{season:1,paragraph:body}],sentenceEpisodes:[["S1E1"],["S1E2"],["S1E3"]]};
+    assert.equal(!guard(input,short),count>=60 && count<=90);
+  }
+});
+
+test("refusals with default server fallback are charged and fail closed",async t=>{
+  let paid=0;
+  t.mock.method(globalThis,"fetch",async (_url:string,options:RequestInit)=>{
+    assert.equal(new Headers(options.headers).get("anthropic-beta"),"server-side-fallback-2026-07-01");
+    return Response.json({stop_reason:"refusal",usage:{input_tokens:5,output_tokens:5},model:sonnet,id:"fixture"});
+  });
+  const send=provider("fixture",AbortSignal.timeout(1000),{record:async c=>{paid=c.usd;}});
+  await assert.rejects(send("write",storyRequest("write","","",{},"standard")),/declined/);
+  assert.ok(paid>0);
+});
+
+test("after a flagged correction the guard can retry once without sharing the flagged text",async()=>{
+  const {input,notes,draft}=await storyFixture();
+  const calls:string[]=[];
+  const edited=await writeStory(input,notes,async(stage,request)=>{
+    calls.push(stage);
+    assert.doesNotMatch(JSON.stringify(request),/Zorvia/);
+    if(stage==="write")return draft;
+    if(stage==="check")return {problems:[{type:"wrong person",problem:"Job title",fix:"Use employee"}]};
+    if(calls.length===3)return {...draft,cast:[{name:"Zorvia",role:"manager"}]};
+    return {...draft,premise:{text:"Mark is a Lumon employee.",episodes:["S1E1"]}};
+  });
+  assert.equal(edited.premise,"Mark is a Lumon employee.");
+  assert.deepEqual(calls,["write","check","fix","fix"]);
+});
+
+test("a supported multi-episode story needs just a writer and a single whole-story check",async()=>{
+  const {draft,notes,input}=await storyFixture();
+  input.stop.length="short";
+  const calls:string[]=[];
+  draft.seasons[0].paragraph[0].text="Mark works with a small team whose members only remember their time at the office when they are inside. Outside the office, they remember nothing of what they spend their days doing. Mark has to find out how to keep his new colleague from leaving and what has happened to his old friend.";
+  const story=await writeStory(input,notes,async(stage,request)=>{
+    calls.push(stage);
+    assert.equal(request.messages[0].content[0].text.includes("S1E3"),true);
+    return stage==="check"?{problems:[]}:draft;
+  });
+  assert.deepEqual(calls,["write","check"]);
+  assert.deepEqual(story.sentenceEpisodes[2],["S1E1","S1E2"]);
+});
+
+test("the earliest literal full name is preserved when it follows capitalized titles",async()=>{
+  const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:1,episode:1,length:"standard"});
+  assert.ok(input.sources[0].passages.some(p=>p.text.includes("DEA Agent Hank Schrader")));
+  assert.deepEqual(input.laterNames("Hank Schrader"),[]);
 });

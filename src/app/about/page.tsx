@@ -11,7 +11,7 @@ export default function About() {
       summaries through that point. We automatically check the story against those summaries,
       but mistakes and spoilers can still slip through. See our <Link href="/credits">sources and credits</Link>.</p>
     <h2>What we store</h2>
-    <p>There are no viewer accounts. We save recaps so everyone can reuse them, log generation
+    <p>There are no viewer accounts. We save episode notes and recaps for reuse, log generation
       costs and keep rate-limit counts using hashes of your IP address and a visitor cookie.
       If you report a problem, we save the recap reference, the type of problem and any note you include.</p>
     <h2>Found a mistake or spoiler?</h2>

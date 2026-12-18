@@ -1,57 +1,55 @@
-// Paid verification runs. Never write to the public cache or print source text.
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
-import { client, defaultChecker, readKey, sonnet } from "./engine";
-import { evaluate, fresh, pool, safeReason, save, type Diagnostic, type Log } from "./pipeline";
-import { publishStory } from "./story";
-import { loadShow, prepare, tag } from "./sources";
-import { recapDocument } from "../../src/lib/recap-service";
+// npx tsx scripts/recap/benchmark.ts --save [case numbers]
+import { appendFileSync, mkdirSync } from "node:fs";
+import type { Audit } from "../audit/collect";
 import { cacheKey, type Choice } from "../../src/lib/catalog";
+import { closeDatabase, database } from "../../src/lib/database";
+import { generateRecap } from "../../src/lib/recap-service";
+import { ProviderError, type Charge } from "./messages";
+import { pool } from "./pipeline";
+import { savePremade } from "./premade-cache";
+import { prepare } from "./sources";
+import { VerificationError } from "./story";
 
-const choices:Choice[] = [
-  ...(["short","standard","detailed"] as const).map(length=>({slug:"breaking-bad",season:2,episode:2,length})),
-  {slug:"breaking-bad",season:4,episode:10,length:"standard"},
+const all=(slug:string,season:number,episode:number):Choice[]=>
+  (["standard","short","detailed"] as const).map(length=>({slug,season,episode,length}));
+const choices:Choice[]=[
+  ...all("the-bear",1,8),...all("breaking-bad",2,2),...all("breaking-bad",4,10),
+  {slug:"breaking-bad",season:5,episode:8,length:"short"},
   {slug:"severance",season:2,episode:7,length:"standard"},
 ];
-async function main() {
-  const baseline = process.argv.includes("--baseline");
-  const [label,...ids] = process.argv.slice(2).filter(x=>x!=="--baseline");
-  if (!/^[a-z0-9-]+$/.test(label??"")) throw new Error("Supply a run label and optional 1-based case numbers.");
-  const root = process.cwd(), dir = join(root,"data","recap-test");
-  await mkdir(dir,{recursive:true});
-  const key = await readKey(root);
-  const cases = choices.filter((_,i)=>!ids.length||ids.includes(String(i+1)));
-  if (!cases.length) throw new Error("Choose a case number from 1 to 5.");
-  await pool(cases,5,async q=>{
-    const id = [q.slug,tag(q),q.length].join("-");
-    const input = prepare(await loadShow(root,q.slug),{...q,show:q.slug});
-    const run = fresh(input), events: Diagnostic[] = [];
-    const drafts:unknown[]=[];
-    const start = performance.now();
-    const deadline = AbortSignal.timeout(baseline ? 265000 : 180000);
-    let recap, failure;
-    try {
-      const ask = (purpose:Log["purpose"])=>async(stage:Log["stage"],system:string,payload:object)=>{
-        const result = await client(key,async call=>{
-          run.calls.push({...call,purpose});
-          console.log(id,purpose,call.stage,call.ms,call.usd,JSON.stringify(call.usage));
-        },defaultChecker,deadline,baseline ? undefined : q.length)(stage,system,payload);
-        if (stage==="generate") drafts.push(result);
-        return result;
-      };
-      const log = (e:Diagnostic)=>events.push(e);
-      if (baseline) await evaluate(input,run,defaultChecker,ask,async()=>{},log,true);
-      else await publishStory(input,run,defaultChecker,ask,log);
-      recap = recapDocument(q,input,run).recap;
-    } catch(e) {
-      failure = safeReason(e);
-      process.exitCode = 1;
+async function main(){
+  process.loadEnvFile(".env.local");
+  mkdirSync("data/recap-test",{recursive:true});
+  const save=process.argv.includes("--save");
+  const ids=process.argv.slice(2).filter(a=>a!=="--save").map(Number);
+  const selected=choices.filter((_,i)=>!ids.length || ids.includes(i+1));
+  const db=database();
+  const {rows}=await db.query<{slug:string;audit:Audit}>(
+    "select slug,audit from lasttime.shows where slug=any($1::text[]) and coverage>=0.8",
+    [selected.map(q=>q.slug)]);
+  await pool(selected,3,async q=>{
+    const key=cacheKey(q);
+    const audit=rows.find(r=>r.slug===q.slug)!.audit;
+    if(save && (await db.query("select 1 from lasttime.recaps where cache_key=$1",[key])).rowCount){
+      console.log(key,"cached");return;
     }
-    const stats = {id,version:baseline ? "dd48e8e" : cacheKey(q),ms:Math.round(performance.now()-start),
-      usd:run.calls.reduce((n,c)=>n+c.usd,0),sonnet:run.calls.filter(c=>c.model===sonnet).length,success:!!recap,failure};
-    await save(join(dir,"bench-"+label+"-"+id+".json"),{...stats,calls:run.calls,events,recap,
-      review:run.results[defaultChecker],drafts});
-    console.log(JSON.stringify(stats));
+    const start=Date.now();
+    const calls:Charge[]=[];
+    const events:string[]=[];
+    try {
+      const doc=await generateRecap(q,prepare(audit,{...q,show:q.slug}),{
+        signal:AbortSignal.timeout(180000),record:async call=>{calls.push(call);},onRetry:r=>events.push(r),
+      });
+      if(save) await savePremade(db,doc);
+      console.log(key,doc.ms,doc.usd,events,doc.story.seasons.map(s=>s.paragraph).join(" ").split(/\s+/).length);
+    } catch(e){
+      const reason=e instanceof ProviderError || e instanceof VerificationError ? e.message : "Notes or storage error";
+      events.push(reason);
+      console.error(key,events);
+      process.exitCode=1;
+    } finally {
+      appendFileSync("data/recap-test/story-benchmark.jsonl.tmp",JSON.stringify({key,ms:Date.now()-start,events,calls})+"\n");
+    }
   });
 }
-main().catch(()=>{ console.error("Benchmark failed. Check input data and local configuration."); process.exitCode=1; });
+main().catch(()=>{console.error("Benchmark failed");process.exitCode=1;}).finally(closeDatabase);

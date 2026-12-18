@@ -8,6 +8,7 @@ import { cached, dailyLimit, digest, finish, recordCost, reportProblem, reserve,
 import { cacheKey, shows } from "../../src/lib/catalog";
 import type { Audit } from "../audit/collect";
 import { savePremade } from "../recap/premade-cache";
+import { episodeNotes } from "../recap/notes";
 import { prepare } from "../recap/sources";
 
 if (existsSync(".env.local")) loadEnvFile(".env.local");
@@ -25,11 +26,25 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     for (const show of shows) assert.ok(rows.some(r => r.slug===show.slug && Number(r.coverage)>=0.8 && r.seasons>0));
     const data = await client.query<{audit:Audit}>("select audit from lasttime.shows where slug='wednesday'");
     assert.equal(prepare(data.rows[0].audit, { show:"Wednesday",season:1,episode:1,length:"short" }).sources.length, 1);
-    for (const table of ["recaps","reports","costs","reservations"]) {
+    for (const table of ["recaps","reports","costs","reservations","episode_notes"]) {
       await client.query(`create table ${schema}.${table} (like lasttime.${table} including all)`);
     }
     const db = Object.create(client);
     db.query = (sql: string, params?: unknown[]) => client.query(sql.replaceAll("lasttime.", schema+"."), params);
+    const stop={show:"Wednesday",season:1,episode:1,length:"short" as const};
+    const signal=AbortSignal.timeout(15000);
+    let noteCalls=0;
+    const fake=async()=>{
+      noteCalls++;
+      return {notes:["A student arrives.","A student studies.","A student leaves."],cast:[]};
+    };
+    const first=await episodeNotes("wednesday",prepare(data.rows[0].audit,stop),fake,signal,db);
+    const later=await episodeNotes("wednesday",prepare(data.rows[0].audit,{...stop,episode:2,length:"standard"}),fake,signal,db);
+    assert.equal(noteCalls,2);
+    assert.deepEqual(first,later.slice(0,1));
+    const again=await episodeNotes("wednesday",prepare(data.rows[0].audit,stop),fake,signal,db);
+    assert.deepEqual(again,first);
+    assert.equal(noteCalls,2);
     const key = cacheKey({slug:"wednesday",season:1,episode:1,length:"short"}), ip = "192.0.2.10";
     const premade={slug:"wednesday",season:1,episode:8,length:"standard" as const,
       recap:{lines:[{tag:"S1E8",text:"Verified."}],credits:[]}};

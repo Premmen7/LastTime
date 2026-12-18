@@ -4,11 +4,11 @@ import { mkdirSync, openSync, readFileSync, writeFileSync, closeSync, unlinkSync
 import type { Audit } from "../audit/collect";
 import { cacheKey, type Choice, type Selection, type Size } from "../../src/lib/catalog";
 import { database, closeDatabase } from "../../src/lib/database";
-import { compactDocument, recapDocument } from "../../src/lib/recap-service";
-import { client, defaultChecker, model, storyRequest, type Ask } from "./engine";
-import { fresh, pool, safeReason, type Log } from "./pipeline";
+import { generateRecap } from "../../src/lib/recap-service";
+import { ProviderError } from "./messages";
+import { pool } from "./pipeline";
 import { prepare } from "./sources";
-import { checkSelection, publishStory } from "./story";
+import { VerificationError } from "./story";
 import { savePremade } from "./premade-cache";
 import { BudgetStop, Ledger, maximum } from "./budget";
 
@@ -69,51 +69,21 @@ async function main(){
     if(!retry && ledger.entries.some(e=>e.key===key && (e.status==="failed" || e.holds.some(Boolean)))){
       console.log("previously failed or unresolved",key);return;
     }
-    if(q.length==="short" && ledger.entries.some(e=>e.key===key && e.status==="skipped") &&
-        !await saved({...q,length:"standard"})) return;
     if(stopped) return;
     const row=ledger.start(key,group);
     const start=Date.now();
     const finish=(status:string,reason?:string)=>ledger.finish(row,status,Date.now()-start,reason);
     try {
       const input=prepare(data.get(q.slug)!,{...q,show:q.slug});
-      const run=fresh(input);
-      const signal=AbortSignal.timeout(180000);
-      const ask=(purpose:Log["purpose"]):Ask=>async(stage,system,payload)=>{
-        if(stopped) throw new BudgetStop();
-        const request=storyRequest(stage,system,payload,q.length);
-        const settle=ledger.reserve(row,maximum(stage==="check"?defaultChecker:model,request));
-        return client(process.env.ANTHROPIC_API_KEY!,async call=>{
-          settle(call.usd);
-          run.calls.push({...call,purpose});
-        },defaultChecker,signal,q.length)(stage,system,payload);
-      };
-      let doc;
-      if(q.length==="short"){
-        const standard=await saved({...q,length:"standard"});
-        if(!standard) return finish("skipped","no verified Standard");
-        doc=compactDocument(q,input,standard);
-        if(!doc && retry && standard.verified?.compact?.length){
-          const edit=await checkSelection(input,standard.verified.points,ask,defaultChecker);
-          if(edit){
-            standard.verified.compact=edit;
-            doc=compactDocument(q,input,standard);
-            if(doc) doc={...doc,calls:run.calls,usd:run.calls.reduce((n,c)=>n+c.usd,0)};
-          }
-        }
-        if(!doc) return finish("failed","compact check");
-      } else {
-        const reasons:string[]=[];
-        await publishStory(input,run,defaultChecker,ask,event=>reasons.push(event.reason));
-        if(!run.results[defaultChecker]?.recap) return finish("failed",reasons.join(", ")||"verification");
-        doc=recapDocument(q,input,run);
-        console.log(q.slug,q.season,q.length,"cast",doc.recap.others.length,"short sentences",doc.verified.compact?.length,
-          "short words",doc.verified.compact?.map(p=>p.text).join(" ").split(/\s+/).length);
-      }
+      const doc=await generateRecap(q,input,{
+        signal:AbortSignal.timeout(180000),
+        reserve:request=>ledger.reserve(row,maximum(request.model,request)),
+      });
       finish(await savePremade(db,doc)?"saved":"cached");
     } catch(e) {
       if(e instanceof BudgetStop){stopped=true;finish("paused","budget");return;}
-      const reason=safeReason(e);
+      if(e instanceof VerificationError) return finish("failed",e.message);
+      const reason=e instanceof ProviderError ? e.message : "section failed";
       finish("error",reason);
       if(reason==="section failed" || /HTTP (401|403|400)/.test(reason)) stopped=true;
       process.exitCode=1;
@@ -129,5 +99,5 @@ async function main(){
 }
 
 acquire();
-main().catch(err=>{console.error("Pre-generation stopped",err.code??safeReason(err));process.exitCode=1;})
+main().catch(err=>{console.error("Pre-generation stopped",err.code??"check configuration or budget");process.exitCode=1;})
   .finally(async()=>{await closeDatabase();unlinkSync(lock);});
