@@ -2,7 +2,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { loadEvidence } from "../sources/storage";
 import {cacheKey,fingerprint} from "../../src/lib/recap-key";
-import { type Choice } from "../../src/lib/catalog";
+import {cases as choices} from "./benchmark-cases";
 import { closeDatabase, database } from "../../src/lib/database";
 import { generateRecap } from "../../src/lib/recap-service";
 import { ProviderError, type Charge } from "./messages";
@@ -11,13 +11,6 @@ import { savePremade } from "./premade-cache";
 import { prepare } from "./sources";
 import { VerificationError } from "./story";
 
-const all=(slug:string,season:number,episode:number):Choice[]=>
-  (["standard","short","detailed"] as const).map(length=>({slug,season,episode,length}));
-const choices:Choice[]=[
-  ...all("the-bear",1,8),...all("breaking-bad",2,2),...all("breaking-bad",4,10),
-  {slug:"breaking-bad",season:5,episode:8,length:"short"},
-  {slug:"severance",season:2,episode:7,length:"standard"},
-];
 async function main(){
   process.loadEnvFile(".env.local");
   mkdirSync("data/recap-test",{recursive:true});
@@ -47,7 +40,7 @@ async function main(){
       console.error(key,events);
       process.exitCode=1;
     } finally {
-      appendFileSync("data/recap-test/story-benchmark.jsonl.tmp",JSON.stringify({key,ms:Date.now()-start,events,calls})+"\n");
+      appendFileSync("data/recap-test/story-benchmark.jsonl",JSON.stringify({key,ms:Date.now()-start,events,calls})+"\n");
     }
   });
 }

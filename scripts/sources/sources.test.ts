@@ -36,6 +36,18 @@ test("one request per second per host, canonical cache and revision changes",asy
   await assert.rejects(get("https://example.org/api.php?action=query"));
   await assert.rejects(get(wikipedia+"/w/api.php?action=edit"));
 });
+test("every Wikipedia query, parse and retry sends the configured issue tracker",async()=>{
+  const previous=process.env.LASTTIME_CONTACT;
+  const contact="https://github.com/Premmen7/LastTime/issues";
+  process.env.LASTTIME_CONTACT=contact;
+  try{
+    const {get,calls}=http([new Response("",{status:429}),Response.json({}),Response.json({})]);
+    await get(wiki);
+    await get(wikipedia+"/w/api.php?action=parse&page=Example");
+    assert.equal(calls.length,3);
+    for(const c of calls)assert.equal(c.agent,"LastTime/1.0 (https://lasttime-phi.vercel.app; "+contact+")");
+  }finally{process.env.LASTTIME_CONTACT=previous;}
+});
 test("maxlag, 503 and Retry-After trigger backoff with a three-retry ceiling",async()=>{
   const busy=()=>Response.json({error:{code:"maxlag"}});
   const {get,calls}=http([busy(),new Response("",{status:503,headers:{"retry-after":"9"}}),busy(),busy()]);

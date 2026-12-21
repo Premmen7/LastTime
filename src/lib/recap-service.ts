@@ -23,9 +23,10 @@ export function renderStory(input:Input,story:Story):Recap {
   const seasons=story.seasons.flatMap(s=>sentences(s.paragraph).map(()=>s.season));
   const points=parts(story).map((text,i)=>({text,episode:story.sentenceEpisodes[i].at(-1)!}));
   const {lines,people}=annotate(points,characters);
-  const [premise,...rest]=lines.map(({tag,text,introductions},i)=>({
-    tag,text,introductions,episodes:story.sentenceEpisodes[i],season:seasons[i-1],
+  const formatted=lines.map(({tag,text,introductions},i)=>({
+    tag,text,introductions,episodes:story.sentenceEpisodes[i],season:seasons[i-(story.premise?1:0)],
   }));
+  const rest=formatted.slice(story.premise?1:0),premise=story.premise?formatted[0]:undefined;
   return {premise,lines:rest.slice(0,seasons.length),whereYouLeftOff:rest.slice(seasons.length),
     credits:input.sources.flatMap(s=>s.credits),
     others:people};
@@ -52,7 +53,7 @@ export async function generateRecap(q:Choice,input:Input,options:Options){
   const notes=await episodeNotes(q.slug,input,send,options.signal);
   const ready=Date.now();
   const story=await writeStory(input,notes,async(stage,request)=>{
-    await options.onStage?.(stage==="check"||stage==="recheck"||stage==="escalate"?"checking":"writing");
+    await options.onStage?.(stage==="check"||stage==="recheck"?"checking":"writing");
     return send(stage,request);
   },options.onRetry,options.decisions);
   const recap=presentStory(input,story);

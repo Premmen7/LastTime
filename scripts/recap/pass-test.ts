@@ -1,67 +1,145 @@
-import {readFileSync,writeFileSync,openSync,closeSync,unlinkSync} from "node:fs";
-import {closeDatabase} from "../../src/lib/database";
-import {cases} from "./benchmark-cases";
-import type {Choice} from "../../src/lib/catalog";
+import {readFileSync,writeFileSync,openSync,closeSync,unlinkSync,existsSync,mkdirSync} from "node:fs";
+import {closeDatabase,database} from "../../src/lib/database";
+import {archivedCases,benchmarkCases} from "./benchmark-cases";
 import {loadEvidence} from "../sources/storage";
-import {prepare} from "./sources";
+import {prepare,type Input} from "./sources";
 import {BudgetStop,Ledger,maximum} from "./budget";
-import {sonnet} from "./engine";
+import {sonnet,model} from "./engine";
 import {provider,type Charge,type Request} from "./messages";
-import {type Story,type Decision,guard,references,verifyDraft} from "./story";
-import type {EpisodeNotes} from "./notes";
+import {type Story,type Decision,finishStory,references,verifyDraft,VerificationError} from "./story";
+import {createHash} from "node:crypto";
+import {execFileSync} from "node:child_process";
+import {storyRequest} from "./messages";
+import {type EpisodeNotes} from "./notes";
+import {savePremade} from "./premade-cache";
+import {cached} from "../../src/lib/usage";
+import {cacheKey,fingerprint} from "../../src/lib/recap-key";
+import {deepStrictEqual} from "node:assert";
 import {generateRecap} from "../../src/lib/recap-service";
+import {notesVersion} from "../../src/lib/recap-version";
 
-const dir="data/recap-test/",lock=dir+"pass-test.lock.json";
+const dir="data/recap-test/",lock=dir+"single-test.lock.json";
 const read=(file:string)=>JSON.parse(readFileSync(dir+file+".json","utf8"));
 const save=(file:string,result:object)=>writeFileSync(dir+file+".json",JSON.stringify(result,null,2));
-type Snapshot={q:Choice;i:number;s?:Story;notes:EpisodeNotes[];lines:{passages:{id:string;text:string}[]}[]};
+type Snapshot={i:number;s?:Story;notes:EpisodeNotes[]};
+async function historical(input:Input,slug:string,version:string){
+  const {rows}=await database().query<{episode:string;notes:EpisodeNotes;digest:string}>(
+    "select episode, notes,digest from lasttime.episode_notes where slug=$1 and version=$2 and episode=any($3::text[]) and notes is not null",
+    [slug,version,input.sources.map(s=>s.episode)]);
+  const v3=version.startsWith("notes-v3-");
+  // Replay the archived fingerprints without executing historical code.
+  const revision=v3?"56a24db":"4a538ee";
+  const previous=execFileSync("git",["show",revision+":scripts/recap/notes.ts"],{encoding:"utf8"});
+  const prompt=(name:string)=>previous.match(new RegExp("const "+name+'=(?:factPrompt\\+)?"([^"\\n]*)";'))?.[1]??"";
+  return input.sources.map(source=>{
+    const hits=rows.filter(r=>r.episode===source.episode);
+    const windows=source.passages.map((p,i)=>({...p,neighbours:source.passages.slice(Math.max(0,i-2),i+3)
+      .filter(q=>q.provider===p.provider&&q!==p&&Math.abs(Number(p.id.split(".")[1])-Number(q.id.split(".")[1]))<=2).map(q=>q.id)}));
+    const expected=createHash("sha256").update(JSON.stringify([version,
+      storyRequest("notes",prompt("notePrompt"),"",{},"standard"),
+      storyRequest("notecheck",prompt("factPrompt")+prompt("noteCheckPrompt"),"",{},"standard"),
+      v3?source.passages.map(({id,text,provider})=>({id,text,provider})):windows])).digest("hex");
+    const row=hits.find(r=>r.digest===expected);
+    if(!row)throw Error("Cannot uniquely identify "+source.episode+" from "+hits.length+" snapshots");
+    return {...row.notes,episode:row.episode};
+  });
+}
+
+// Exercise the real save/read path without publishing test documents or
+// relying on production cache contents. The transaction is always rolled back.
+async function repeat(first:string,input:Input){
+  if(!existsSync(dir+first+".json"))return;
+  const prior=read(first);
+  if(!prior.story||!prior.recap||prior.fingerprint!==fingerprint(input))return;
+  const client=await database().connect();
+  try{
+    await client.query("begin");
+    await client.query("create temporary table saved_test (like lasttime.recaps including all) on commit drop");
+    const db=Object.create(client);
+    db.query=(sql:string,values:unknown[])=>client.query(sql.replaceAll("lasttime.recaps","pg_temp.saved_test"),values);
+    await savePremade(db,{...prior.q,recap:prior.recap,fingerprint:prior.fingerprint});
+    const hit=await cached(cacheKey(prior.q,prior.fingerprint),db);
+    deepStrictEqual(hit,prior.recap);
+    return prior;
+  }finally{
+    try{await client.query("rollback");}finally{client.release();}
+  }
+}
+
 async function main(){
   process.loadEnvFile(".env.local");
-  const ledger=new Ledger(dir+"pass-budget.json",2);
-  const replay=process.argv.includes("--replay");
+  const replay=process.argv.includes("--replay"),dry=process.argv.includes("--dry");
+  if(!replay&&!process.argv.includes("--generate"))throw Error("Select --replay or --generate");
+  const run=process.argv.find(a=>a.startsWith("--run="))?.slice(6);
+  if(!replay&&(!run||!/^\w[\w-]{0,40}$/.test(run)))throw Error("Provide --run=NAME to resume a guarded benchmark");
+  const prefix=replay?"single":"lengths-"+run;
+  const limit=Number(process.argv.find(a=>a.startsWith("--cap="))?.slice(6)??1.50);
+  if(!Number.isFinite(limit)||limit<=0||limit>1.50)throw Error("Invalid testing budget");
+  const ledger=new Ledger(dir+prefix+"-budget.json",limit);
   const baseline:Snapshot[]=replay?read("pass-baseline"):[];
-  const batch=Number(process.argv.find(a=>a.startsWith("--batch="))?.split("=")[1]??1);
-  // Run long histories first, while there is room for their full preflight holds.
-  for(const i of [2,3,1,4,5,6,7]){
-    const ids=process.argv.slice(2).filter(arg=>/^\d+$/.test(arg)).map(Number);
-    if(ids.length&&!ids.includes(i))continue;
+  const order=[2,3,4,6,5,1,7];
+  const matrix=benchmarkCases(process.argv.includes("--remaining-lengths")?["detailed","short"]:undefined)
+    .sort((a,b)=>order.indexOf(a.number)-order.indexOf(b.number));
+  const requests=replay?[1,2,3].flatMap(batch=>archivedCases.map((q,index)=>({batch,q,i:index+1}))):
+    matrix.map(({choice:q,number:i})=>({batch:0,q,i}));
+  for(const {batch,q,i} of requests){
+    const key=replay?"single-replay-"+batch+"-"+i:prefix+"-"+q.length+"-"+i;
+    if(ledger.entries.some(e=>e.key===key))continue;
+    if(ledger.held||ledger.total>=limit*1e9||ledger.entries.some(e=>e.reason==="budget"))return;
+    if(existsSync(dir+key+".json"))throw Error("Missing ledger for "+key);
     const old=baseline.find(d=>d.i===i);
-    if(replay&&!old?.s)continue;
-    const key=replay?"replay-"+batch+"-"+i:"pass-"+batch+"-"+i;
-    if(ledger.entries.some(e=>e.key===key)||ledger.held||ledger.total>=2e9)continue;
-    const q=old?.q??cases[i-1];
+    const file=batch===1?"verification-5-5":"pass-"+batch+"-"+i;
+    if(batch===3&&!existsSync(dir+file+".json"))continue;
+    const saved:Story|undefined=!replay?undefined:batch===1?(i===5?read(file).story:old?.s):read(file).rejected;
+    if(replay&&!saved)continue;
     const input=prepare(await loadEvidence(q.slug),{show:q.slug,...q});
-    const calls:Charge[]=[],feedback:string[]=[],decisions:Decision[]=[];
+    const notes=replay?(batch===1&&old?old.notes:await historical(input,q.slug,batch===1?"notes-v3-"+model:notesVersion)):undefined;
+    const refs=notes?references(input,notes,true):[];
+    if(dry){
+      if(!saved)console.log(key,q.slug,q.season,q.episode,q.length);
+      if(saved)await verifyDraft(input,saved,refs,async(_,req)=>{
+        const {rows}=JSON.parse(req.messages[0].content[1].text.split("\n").at(-1)!);
+        console.log(key,rows.length,refs.length);
+        return {checks:rows.map(({index}:{index:number})=>({index,supported:false,reason:"dry"}))};
+      });
+      continue;
+    }
+    if(!replay&&i===7){
+      const started=Date.now();
+      const prior=await repeat(prefix+"-"+q.length+"-1",input);
+      if(prior){
+        const row=ledger.start(key,"cache");
+        save(key,{...prior,calls:[],cached:true});
+        ledger.finish(row,"passed",Date.now()-started);
+        continue;
+      }
+    }
+    const calls:Charge[]=[],decisions:Decision[]=[];
     const start=Date.now(),row=ledger.start(key,replay?"replay":"benchmark");
-    const signal=AbortSignal.timeout(240000);
+    const signal=AbortSignal.timeout(210000);
     const hooks={
       reserve:(r:Request)=>ledger.reserve(row,Math.max(maximum(sonnet,r),maximum(r.model,r))),
-      record:async(c:Charge)=>{calls.push(c);save(key,{q,calls,feedback,decisions});}
+      record:async(c:Charge)=>{calls.push(c);save(key,{q,calls,decisions});}
     };
-    let rejected:Story|undefined;
     try{
-      if(replay&&old?.s){
-        const s=old.s;
-        for(const line of old.lines)for(const p of line.passages)
-          if(!input.sources.some(e=>e.passages.some(v=>v.id===p.id&&v.text===p.text)))throw Error("Snapshot changed");
-        const refs=references(input,old.notes);
-        const issues=await verifyDraft(input,s,refs,provider(process.env.ANTHROPIC_API_KEY!,signal,hooks),false,
-          {decisions,escalate:true,known:old.notes.flatMap(n=>n.cast.map(c=>c.name))});
-        save(key,{q,calls,decisions,issues,structure:guard(input,s)});
-        ledger.finish(row,"reviewed",Date.now()-start);
+      let story:Story,recap,fingerprint;
+      if(saved){
+        decisions.push(...await verifyDraft(input,saved,refs,provider(process.env.ANTHROPIC_API_KEY!,signal,hooks)));
+        story=finishStory(input,saved,decisions,refs);
       }else{
-        const doc=await generateRecap(q,input,{signal,...hooks,decisions,
-          onRetry:(reason,story)=>{feedback.push(reason);rejected=story;console.log(key,reason.slice(0,240));}});
-        save(key,{q,decisions,feedback,...doc});
-        ledger.finish(row,"passed",Date.now()-start);
+        ({story,recap,fingerprint}=await generateRecap(q,input,{signal,...hooks,decisions}));
       }
+      save(key,{q,decisions,calls,story,notes,recap,fingerprint});
+      ledger.finish(row,"passed",Date.now()-start);
     }catch(e){
       const failure=e instanceof BudgetStop?"budget":e instanceof Error?e.message:"unknown";
-      save(key,{q,calls,decisions,feedback,failure,rejected});
+      save(key,{q,calls,decisions,failure,notes});
       ledger.finish(row,"failed",Date.now()-start,failure);
-      if(ledger.held||e instanceof BudgetStop)break;
+      if(ledger.held||e instanceof BudgetStop)return;
+      if(!(e instanceof VerificationError)&&!/^Incomplete (write|check|fix|recheck) response$/.test(failure))throw e;
     }
   }
 }
+mkdirSync(dir,{recursive:true});
 closeSync(openSync(lock,"wx"));
-main().catch(e=>{console.error(e.name,e.code);process.exitCode=1;}).finally(async()=>{unlinkSync(lock);await closeDatabase();});
+main().catch(e=>{console.error(e.name,e.message.slice(0,110));process.exitCode=1;}).finally(async()=>{unlinkSync(lock);await closeDatabase();});

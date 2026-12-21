@@ -7,10 +7,14 @@ Use Node.js 24 in the repository root. The commands below deploy the local check
 1. Create a [free project](https://supabase.com/dashboard/new). Choose a region near your Vercel functions and save the database password in your password manager.
 2. Open **Connect → Transaction pooler**. Copy the [shared pooler URI](https://supabase.com/docs/guides/database/connecting-to-postgres) on port 6543. Keep the full username and host. Replace the password placeholder with the URL-encoded database password. Omit query parameters.
 3. In `.env.local`, add that URI as `SUPABASE_DB_URL`. Keep `ANTHROPIC_API_KEY` and a strong `ADMIN_PASSWORD`. Use [the template](.env.example) for variable names. All three are server secrets.
-4. Set `LASTTIME_CONTACT` to a public contact URL or address. It appears in the User-Agent sent to source APIs. Set `LASTTIME_DAILY_USD` (default 1.50) and `LASTTIME_MONTHLY_USD` (default 40) for new generation. Zero pauses spending. The spending day and month begin at midnight Toronto time. Unconfirmed requests retain a conservative reservation until reconciled.
+4. Set `LASTTIME_CONTACT` to `https://github.com/Premmen7/LastTime/issues` in `.env.local` and on Vercel. It appears in the User-Agent sent to source APIs. Set `LASTTIME_DAILY_USD` (default 1.50) and `LASTTIME_MONTHLY_USD` (default 40) for new generation. Zero pauses spending. The spending day and month begin at midnight Toronto time. Unconfirmed requests retain a conservative reservation until reconciled.
 5. Run `npm ci`. On an existing installation with migrations 001–003, run `npx tsx scripts/sources/migrate.ts` for migration 004. For a fresh database, run `npm run db:setup` for all four migrations in order, `001_lasttime.sql`, `002_recap_jobs.sql`, `003_episode_notes.sql` and `004_sources.sql` in `supabase/migrations/`.
 6. Run `npx tsx scripts/sources/seed.ts data/seed-shows.json` from the repository root. It reads one TVmaze ID at a time, reuses the private seven-day cache and updates [coverage](data/audit/COVERAGE.md). Repeat to resume. Use `--reparse` to recompute coverage from cached API responses after parser changes. No AI is called by the seed.
 7. Run `npm run check` and `npm run test:db` after seeding. Test writes roll back. Use `npm run dev` for local testing.
+
+### Paid recap benchmarks
+
+Use `npm run test:recaps -- --run=NAME` with a unique run name for a new benchmark. It tests Standard, Detailed and 30-second recaps for all seven requests, including the repeat. Reuse the same name to resume with the original $1.50 guard. Records and budget reservations stay in ignored local JSON files. These local tests do not go through production admission or write to the site's cost table.
 
 ## 2. Vercel
 

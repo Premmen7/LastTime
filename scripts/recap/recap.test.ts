@@ -11,13 +11,14 @@ import { loadShow, names, prepare, tag, type Input } from "./sources";
 import { completeStory, evaluate, evaluatePlot, fresh, storyPoints, verifyStory } from "./pipeline";
 import { annotate, identify, introduce, inventory } from "./characters";
 import { BudgetStop, Ledger, maximum } from "./budget";
+import {benchmarkCases} from "./benchmark-cases";
 import { suite } from "./suite";
 import { presentStory, renderStory } from "../../src/lib/recap-service";
 import { fingerprint,cacheKey,choiceFromKey } from "../../src/lib/recap-key";
-import { aliases,bindRoles,roster } from "./roles";
-import { aligned,asDraft,planRepair,applyEdits,type Decision, assemble, guard, references, verifyDraft, introductions, writeStory, type Story } from "./story";
+import { bindRoles,roster } from "./roles";
+import { VerificationError,finishStory,type Decision, assemble, guard, references, verifyDraft, writeStory } from "./story";
 import { provider, storyRequest, type Request } from "./messages";
-import { createNotes, validateNotes } from "./notes";
+import { extractNotes,closingWindow,createNotes, validateNotes } from "./notes";
 import { isRole } from "./characters";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -572,6 +573,9 @@ async function storyFixture(){
   for(const source of Object.values(audit.episodes[3].sources)) source.text="Zorvia enters the Observatory.";
   const input=prepare(audit,{show:"Severance",season:1,episode:3,length:"standard"});
   input.stop.length="short";
+  // The two citations in the fixture need distinct plot evidence.
+  input.sources[0].passages[0].text="Mark makes a decision that changes his work.";
+  input.sources[1].passages[0].text="Mark wonders why the man who ran his department no longer comes to work.";
   const notes=input.sources.map(s=>({episode:s.episode,notes:["Mark works.","Mark waits.","Mark returns.","Mark leaves."].map(text=>({text,ids:[s.passages[0].id]})),cast:[]}));
   const draft={
     premise:{text:"Mark, a Lumon employee, works in an office.",refs:[1]},
@@ -584,9 +588,11 @@ async function storyFixture(){
   const refs=references(input,notes);
   return {draft,input,notes,refs,story:assemble(draft,refs)};
 }
-function reviewFixture(request:Request,supported=true){
-  const {items}=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!);
-  return {checks:items.map((item:{index:number;ids:string[]})=>({...item,actions:[{action:"works",sourceActor:"Mark",claimActor:"Mark",sourceTarget:"",claimTarget:"",matched:true}],people:[{name:"Mark",role:""}],supported,reason:supported?"":"Wrong person"}))};
+function body(req:Request){return JSON.parse(req.messages[0].content[1].text.split("\n").at(-1)!);}
+function reviewFixture(req:Request,bad:number[]=[]){
+  return {checks:body(req).rows.map(({index}:{index:number})=>({
+    index,supported:!bad.includes(index),reason:bad.includes(index)?"Wrong actor":"Directly stated"
+  }))};
 }
 
 test("each note call sees just its episode, with no earlier or future passages",async()=>{
@@ -632,13 +638,13 @@ test("two invalid note replies stop without making a third call",async()=>{
 test("stable system and evidence use prompt caching across checks and revisions",()=>{
   const requests=(["write","check","fix"] as const).map(stage=>storyRequest(stage,stage,"evidence",{},"standard"));
   for(const request of requests){
-    assert.equal(request.model,request===requests[1]?model:sonnet);
-    assert.equal(request.thinking.type,request===requests[1]?"disabled":"adaptive");
+    assert.equal(request.model,sonnet);
+    assert.equal(request.thinking.type,"adaptive");
     assert.equal(request.system[0].cache_control.type,"ephemeral");
     assert.equal(request.fallbacks,"default");
     assert.equal(request.messages[0].content[0].cache_control?.type,"ephemeral");
     assert.deepEqual(request.messages[0].content[0],requests[0].messages[0].content[0]);
-    if(request!==requests[1])assert.deepEqual(request.output_config.format,requests[0].output_config.format);
+
   }
   assert.deepEqual(requests.map(r=>r.output_config.effort),["medium","low","medium"]);
   const usage={input_tokens:1000,output_tokens:500,cache_creation_input_tokens:2000,cache_read_input_tokens:1000};
@@ -694,61 +700,6 @@ test("the guard fails closed on later episode codes and missing citation arrays"
   assert.ok(guard(input,story));
 });
 
-test("a spoiler retries once without forwarding the rejected text",async()=>{
-  const {input,draft,notes}=await storyFixture();
-  const stages:string[]=[];
-  const result=await writeStory(input,notes,async(stage,request)=>{
-    stages.push(stage);
-    assert.doesNotMatch(JSON.stringify(request),/Zorvia|S1E4|Observatory/);
-    if(stage==="write") return {...draft,cast:[{name:"Zorvia",role:"a manager"}]};
-    return stage==="fix"?draft:reviewFixture(request);
-  });
-  assert.deepEqual(stages,["write","fix",...Array(4).fill("recheck")]);
-  assert.equal(result.premise,draft.premise.text);
-});
-
-test("three unsafe drafts fail without a checker call or cacheable result",async()=>{
-  const {input,notes,draft}=await storyFixture();
-  let n=0;
-  await assert.rejects(writeStory(input,notes,async()=>{
-    n++;return {...draft,premise:{text:"Zorvia returns.",refs:[1]}};
-  }),/Unsafe/);
-  assert.equal(n,3);
-});
-
-test("a whole-story correction receives the supported context without deleting lines",async()=>{
-  const {input,notes,draft}=await storyFixture();
-  const stages:string[]=[];
-  const result=await writeStory(input,notes,async(stage,request)=>{
-    stages.push(stage);
-    const context=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!);
-    assert.doesNotMatch(JSON.stringify(request),/Zorvia|S1E4/);
-    if(stage==="write"||stage==="fix"){
-      if(stage==="write")assert.equal(context.passages,undefined);
-      if(stage==="fix"){
-        assert.ok(Object.keys(context.passages).length);
-        assert.equal(context.previous,undefined);
-        assert.equal(context.targets.length,4);
-        return {edits:context.targets};
-      }
-      return draft;
-    }
-    const passages=JSON.parse(request.messages[0].content[0].text);
-    assert.deepEqual(passages.map((p:{id:string})=>p.id),context.items[0].ids);
-    return reviewFixture(request,stage==="recheck");
-  });
-  assert.deepEqual(stages,["write",...Array(4).fill("check"),...Array(4).fill("escalate"),"fix",...Array(4).fill("recheck")]);
-  assert.deepEqual(result.seasons,(await storyFixture()).story.seasons);
-});
-
-test("a correction with a later character cannot be published",async()=>{
-  const {input,draft,notes}=await storyFixture();
-  await assert.rejects(writeStory(input,notes,async stage=>{
-    if(stage==="check")return {checks:[{index:0,supported:true,ids:[],reason:""}]};
-    return stage==="write" ? draft : {edits:[1,2,3,4].map(index=>({index,text:"Zorvia is here.",refs:[1]}))};
-  }),/Unsafe/);
-});
-
 test("cast entries all have nonempty one-line descriptions",async()=>{
   const {input,story}=await storyFixture();
   for(const role of ["","  ","two\nlines"]){
@@ -769,16 +720,6 @@ test("a paragraph is required for every season including short",async()=>{
   assert.equal(guard(input,story),undefined);
 });
 
-test("the 30-second word budget includes both premise and stop box",async()=>{
-  const {input,story}=await storyFixture();
-  input.stop.length="short";
-  for(const count of [59,60,90,91]){
-    const body="Word "+Array(count-1-(story.premise+" "+story.whereYouLeftOff).split(" ").length).fill("word").join(" ")+".";
-    const short:Story={...story,seasons:[{season:1,paragraph:body}],sentenceEpisodes:[["S1E1"],["S1E2"],["S1E3"]]};
-    assert.equal(!guard(input,short),count>=60 && count<=90);
-  }
-});
-
 test("refusals with default server fallback are charged and fail closed",async t=>{
   let paid=0;
   t.mock.method(globalThis,"fetch",async (_url:string,options:RequestInit)=>{
@@ -790,95 +731,10 @@ test("refusals with default server fallback are charged and fail closed",async t
   assert.ok(paid>0);
 });
 
-test("after a flagged correction the guard can retry once without sharing the flagged text",async()=>{
-  const {input,notes,draft}=await storyFixture();
-  const calls:string[]=[];
-  const edited=await writeStory(input,notes,async(stage,request)=>{
-    calls.push(stage);
-    assert.doesNotMatch(JSON.stringify(request),/Zorvia/);
-    if(stage==="write")return draft;
-    const data=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!);
-    if(stage!=="fix")return reviewFixture(request,stage==="recheck"||data.items[0].text!==draft.premise.text);
-    const text=calls.filter(s=>s==="fix").length===1?"Zorvia returns.":"Mark is a Lumon employee.";
-    return {edits:[{index:1,text,refs:[1]}]};
-  });
-  assert.equal(edited.premise,"Mark is a Lumon employee.");
-  assert.deepEqual(calls,["write",...Array(4).fill("check"),"escalate","fix","fix",...Array(4).fill("recheck")]);
-});
-
-test("a supported multi-episode story needs just a writer and a single pass of isolated checks",async()=>{
-  const {draft,notes,input}=await storyFixture();
-  input.stop.length="short";
-  const calls:string[]=[];
-  draft.seasons[0].paragraph[0].text="Mark works with a small team whose members only remember their time at the office when they are inside. Outside the office, they remember nothing of what they spend their days doing. Mark has to find out how to keep his new colleague from leaving and what has happened to his old friend.";
-  const story=await writeStory(input,notes,async(stage,request)=>{
-    calls.push(stage);
-    if(stage==="write")assert.match(request.messages[0].content[0].text,/S1E3/);
-    return stage==="check"?reviewFixture(request):draft;
-  });
-  assert.deepEqual(calls,["write",...Array(6).fill("check")]);
-  assert.deepEqual(story.sentenceEpisodes[2],["S1E1","S1E2"]);
-});
-
 test("the earliest literal full name is preserved when it follows capitalized titles",async()=>{
   const input=prepare(await loadShow(root,"Breaking Bad"),{show:"Breaking Bad",season:1,episode:1,length:"standard"});
   assert.ok(input.sources[0].passages.some(p=>p.text.includes("DEA Agent Hank Schrader")));
   assert.deepEqual(input.laterNames("Hank Schrader"),[]);
-});
-
-test("a rewrite is rechecked and cannot publish a new unsupported ending",async()=>{
-  const {input,draft,notes}=await storyFixture();
-  const calls:string[]=[];
-  await assert.rejects(writeStory(input,notes,async(stage,request)=>{
-    calls.push(stage);
-    assert.doesNotMatch(JSON.stringify(request),/Zorvia|S1E4/);
-    if(stage==="write")return draft;
-    if(stage==="fix")return {edits:[{index:4,text:"Mark takes a flight to the other side of the country.",refs:[9]}]};
-    const closing=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!).closing;
-    if(closing)assert.doesNotMatch(request.messages[0].content[0].text,/S1E[12]\./);
-    return reviewFixture(request,!closing);
-  }),/Wrong person/);
-  assert.equal(calls.filter(s=>s==="fix").length,2);
-  assert.equal(calls.filter(s=>s==="recheck").length,8);
-});
-
-test("a claim supported only in another episode fails even with an affirmative verdict",async()=>{
-  const {input,story,refs}=await storyFixture();
-  const errors=await verifyDraft(input,story,refs,async(_,req)=>{
-    const result=reviewFixture(req);
-    result.checks[0].ids=[input.sources[1].passages[0].id];
-    return result;
-  },false);
-  assert.equal(errors.length,4);
-  story.sentenceEpisodes[0]=["S1E2"];
-  await assert.rejects(verifyDraft(input,story,refs,async()=>assert.fail(),false),/Wrong episode/);
-});
-
-test("first mention is checked even in the ending, and a later introduction cannot repair it",async()=>{
-  const {story,draft,refs}=await storyFixture();
-  assert.deepEqual(introductions(story),[]);
-  story.cast.push({name:"Sam",role:"a nurse"});
-  story.whereYouLeftOff="Sam arrives. Sam is a nurse.";
-  assert.match(introductions(story).join(" "),/Sam/);
-  story.whereYouLeftOff="A nurse Sam arrives.";
-  assert.deepEqual(introductions(story),[]);
-  assert.match(introductions({...story,cast:story.cast.slice(0,1)},["Sam"]).join(" "),/Sam/);
-  const marked=assemble({...draft,premise:{text:"Mark, a Lumon employee, walks.",refs:[1]}},refs);
-  assert.equal(marked.premise,"Mark, a Lumon employee, walks.");
-  assert.ok(guard((await storyFixture()).input,{...marked,premise:"[[role|Mark]] walks."}));
-  assert.deepEqual(introductions(marked),[]);
-});
-
-test("standard and detailed ranges include the premise and ending",async()=>{
-  const {story,input}=await storyFixture();
-  for(const [length,min,max] of [["standard",180,260],["detailed",400,550]] as const){
-    input.stop.length=length;
-    for(const n of [min-1,min,max,max+1]){
-      story.seasons[0].paragraph="Word "+"word ".repeat(n-1-(story.premise+" "+story.whereYouLeftOff).split(" ").length).trim()+".";
-      story.sentenceEpisodes=[["S1E1"],["S1E2"],["S1E3"]];
-      assert.equal(!guard(input,story),n>=min&&n<=max);
-    }
-  }
 });
 
 test("cache fingerprint varies with eligible sources, pipeline and models",async()=>{
@@ -894,141 +750,6 @@ test("cache fingerprint varies with eligible sources, pipeline and models",async
   assert.notEqual(key,cacheKey(q,fingerprint(input)));
 });
 
-test("a supported sentence must prove every cited episode, not just one",async()=>{
-  const {story,input,refs}=await storyFixture();
-  const issues=await verifyDraft(input,story,refs,async(_,req)=>{
-    const reply=reviewFixture(req);
-    const ids=reply.checks[0].ids;
-    if(ids.length>1)reply.checks[0].ids=ids.slice(0,1);
-    return reply;
-  },false);
-  assert.equal(issues.length,1);
-  assert.match(issues[0],/Wrong episode/);
-});
-
-test("the checker cannot add a cast description absent from the prose",async()=>{
-  const {story,input,refs}=await storyFixture();
-  story.whereYouLeftOff="Mark and Sam leave at the end of the day.";
-  const errors=await verifyDraft(input,story,refs,async(_,req)=>{
-    const result=reviewFixture(req);
-    result.checks[0].people.push({name:"Sam",role:"the owner"});
-    return result;
-  },false);
-  assert.match(errors.join(" "),/Sam/);
-  assert.equal(story.cast.length,1);
-});
-
-test("the writer only gets checked notes and the reviewer gets cited text and eligible neighbours only",async()=>{
-  const {input,draft,notes}=await storyFixture();
-  input.sources[0].passages[0].text="SourceOnly.";
-  input.sources[0].passages[1].text="ContextOnly.";
-  input.sources[0].passages[3].text="UncitedPassage.";
-  notes[0].notes[0].text="CheckedNoteOnly.";
-  await writeStory(input,notes,async(stage,request)=>{
-    const text=JSON.stringify(request);
-    assert.doesNotMatch(text,/UncitedPassage/);
-    if(stage==="write"){
-      assert.match(text,/CheckedNoteOnly/);
-      assert.doesNotMatch(text,/SourceOnly|ContextOnly/);
-      return draft;
-    }
-    assert.doesNotMatch(text,/CheckedNoteOnly/);
-    if(text.includes("S1E1")){assert.match(text,/SourceOnly/);assert.match(text,/ContextOnly/);}
-    return reviewFixture(request);
-  });
-});
-test("localized fixes preserve every unflagged line and citation",async()=>{
-  const {draft,story}=await storyFixture();
-  const targets=planRepair(story,["Sentence 2: wrong action"],[60,90,76]).targets.map(t=>t.index);
-  assert.deepEqual(targets,[2]);
-  const result=applyEdits(draft,targets,[{index:2,text:"Corrected action.",refs:[1]}],false);
-  assert.deepEqual(result.premise,draft.premise);
-  assert.deepEqual(result.whereYouLeftOff,draft.whereYouLeftOff);
-  assert.equal(result.seasons[0].paragraph[0].text,"Corrected action.");
-  assert.throws(()=>applyEdits(draft,targets,[{index:1,text:"Unrequested change.",refs:[2]}],false));
-});
-
-test("identity alignment blocks reversed actors and targets",()=>{
-  assert.equal(aligned([{action:"reveals",claimActor:"Jesse",claimTarget:"Gus",sourceActor:"Walt",sourceTarget:"Jesse",matched:true}]),false);
-});
-test("length-only changes preserve citations and unselected lines",async()=>{
-  const {story}=await storyFixture();
-  const plan=planRepair(story,["Length is incorrect"],[80,100,90]);
-  assert.ok(plan.lengthOnly);
-  const original=asDraft(story);
-  const result=applyEdits(original,[2],[{index:2,text:"Mark works at the office.",refs:[99]}],true);
-  assert.deepEqual(result.premise,original.premise);
-  assert.deepEqual(result.seasons[0].paragraph[0].refs,original.seasons[0].paragraph[0].refs);
-  assert.throws(()=>applyEdits(original,[2],[{index:3,text:"Changed.",refs:[1]}],false));
-});
-test("roles bind before validation and carry the verified passage citation",async()=>{
-  const {story,refs}=await storyFixture();
-  const role={...refs[4],person:{name:"Mark",role:"employee"}};
-  const all=[...refs,role];
-  story.premise="Mark, an employee, works at the office.";
-  bindRoles(story,roster(all),all);
-  assert.equal(story.premise,"Mark, an employee, works at the office.");
-  assert.deepEqual(story.sentenceEpisodes[0],["S1E1","S1E2"]);
-});
-test("role evidence never inserts a label or papers over a missing introduction",async()=>{
-  const {story,refs}=await storyFixture();
-  const all=[...refs,{...refs[4],person:{name:"Mark",role:"a chef"}}];
-  story.premise="Mark gives the owner a letter.";
-  bindRoles(story,roster(all),all);
-  assert.equal(story.premise,"Mark gives the owner a letter.");
-  assert.deepEqual(story.sentenceEpisodes[0],["S1E1"]);
-  assert.match(introductions(story,["Mark"]).join(" "),/Mark/);
-});
-test("only a nickname explicitly stated in eligible passages resolves an alias",async()=>{
-  const {input}=await storyFixture();
-  input.sources[0].passages[0].text='Walter "Walt" White arrives.';
-  const names=aliases(input);
-  assert.equal(names.get("Walt"),"Walter");
-  assert.equal(names.get("Walt White"),"Walter White");
-  assert.equal(names.has("Zorvia"),false);
-});
-test("only unsupported lines go to Sonnet, and only on an otherwise valid story",async()=>{
-  const {input,story,refs}=await storyFixture();
-  const decisions:Decision[]=[];
-  const errors=await verifyDraft(input,story,refs,async(stage,req)=>{
-    const data=JSON.parse(req.messages[0].content[1].text.split("\n").at(-1)!);
-    if(stage==="escalate"){
-      assert.ok(data.closing);
-      assert.equal(req.model,sonnet);
-      assert.doesNotMatch(JSON.stringify(req),/Zorvia|S1E4|Mark's decision/);
-    }
-    return reviewFixture(req,stage==="escalate"||!data.closing);
-  },false,{escalate:true,decisions});
-  assert.deepEqual(errors,[]);
-  assert.deepEqual(decisions.filter(d=>d.escalated).map(d=>[d.index,d.overturned]),[[3,true]]);
-  story.seasons[0].paragraph="Mark waits. Mark returns.";
-  await verifyDraft(input,story,refs,async(stage,req)=>{
-    assert.equal(stage,"check");
-    return reviewFixture(req,false);
-  },false,{escalate:true});
-});
-test("length repair only changes selected lines and rechecks every sentence and original meaning",async()=>{
-  const {input,notes,draft}=await storyFixture();
-  draft.seasons[0].paragraph[0].text="Mark waits. ";
-  let checks=0,originals=0;
-  await writeStory(input,notes,async(stage,req)=>{
-    const data=JSON.parse(req.messages[0].content[1].text.split("\n").at(-1)!);
-    if(stage==="write")return draft;
-    if(stage==="fix"){
-      assert.equal(data.lengthOnly,true);
-      assert.equal(data.min,60);
-      assert.equal(data.max,90);
-      assert.ok(data.current<60);
-      return {edits:data.targets.map((t:{index:number;text:string})=>({...t,
-        text:t.index===2?"Mark waits in the office for a long time and tries to find out why the man who ran his department has left and has not returned to work in all the time they have spent apart.":t.text,
-        refs:[999]}))};
-    }
-    if(stage==="recheck"){checks++;if(data.original)originals++;}
-    return reviewFixture(req);
-  });
-  assert.equal(checks,4);
-  assert.equal(originals,4);
-});
 test("neighbour windows stop at a filtered sentence, a provider change and the chosen episode",async()=>{
   const audit=await loadShow(root,"Arcane");
   const [first,second]=audit.episodes;
@@ -1041,25 +762,314 @@ test("neighbour windows stop at a filtered sentence, a provider change and the c
   assert.deepEqual(rows.map(p=>p.neighbours),[[],["S1E1.4"],["S1E1.3"],["S1E1.6"],["S1E1.5"]]);
   assert.doesNotMatch(JSON.stringify(rows),/Zorvia|S1E2/);
 });
-test("a localized repair sees only the rejected sentence and its evidence, then rechecks all lines",async()=>{
+test("one Sonnet call sees the complete draft and only cited checked notes",async()=>{
   const {input,draft,notes}=await storyFixture();
-  let reviewed=0;
+  input.sources[0].passages[0].text="CheckedOnly.";
+  input.sources[0].passages[1].text="RawPassageOnly.";
+  notes[0].notes[0].text="BadParaphrase.";
+  notes[0].notes[1].text="UnusedNote.";
+  const stages:string[]=[];
+  await writeStory(input,notes,async(stage,req)=>{
+    stages.push(stage);
+    assert.equal(req.model,sonnet);
+    assert.doesNotMatch(JSON.stringify(req),/RawPassageOnly|BadParaphrase|Zorvia|S1E4/);
+    assert.match(req.messages[0].content[0].text,/CheckedOnly/);
+    if(stage==="write")return draft;
+    assert.doesNotMatch(JSON.stringify(req),/UnusedNote/);
+    assert.equal(body(req).rows.length,4);
+    assert.equal(req.messages[0].content[0].cache_control?.type,"ephemeral");
+    return reviewFixture(req);
+  });
+  assert.deepEqual(stages,["write","check"]);
+});
+
+test("one targeted edit, a full second check, then drop all remaining unsupported lines",async()=>{
+  const {input,draft,notes}=await storyFixture();
+  const stages:string[]=[],decisions:Decision[]=[];
+  const story=await writeStory(input,notes,async(stage,req)=>{
+    stages.push(stage);
+    if(stage==="write")return draft;
+    if(stage==="fix"){
+      assert.deepEqual(body(req).targets.map((t:{index:number})=>t.index),[2]);
+      assert.doesNotMatch(JSON.stringify(req),/Mark leaves the office at the end/);
+      return {edits:[{index:2,text:"Mark works.",refs:[1]},{index:1,text:"Unrequested change.",refs:[1]}]};
+    }
+    assert.equal(body(req).rows.length,4);
+    if(stage==="recheck")assert.equal(body(req).rows[1].text,"Mark works.");
+    return reviewFixture(req,stage==="check"?[2]:[1,2]);
+  },undefined,decisions);
+  assert.deepEqual(stages,["write","check","fix","recheck"]);
+  assert.equal(story.premise,"");
+  assert.equal(story.seasons[0].paragraph,draft.seasons[0].paragraph[1].text);
+  assert.equal(story.whereYouLeftOff,draft.whereYouLeftOff[0].text);
+  assert.deepEqual(story.sentenceRefs,[[9],[9]]);
+  assert.equal(decisions.filter(d=>d.dropped).length,2);
+  const page=presentStory(input,story);
+  assert.equal(page.premise,undefined);
+  assert.equal(page.lines[0].season,1);
+  assert.deepEqual(page.lines[0].episodes,["S1E3"]);
+});
+test("a corrected sentence is never exempt from the final check",async()=>{
+  const {input,draft,notes}=await storyFixture();
   const story=await writeStory(input,notes,async(stage,req)=>{
     if(stage==="write")return draft;
-    const data=JSON.parse(req.messages[0].content[1].text.split("\n").at(-1)!);
-    if(stage==="fix"){
-      assert.equal(data.targets.length,1);
-      assert.equal(data.targets[0].index,4);
-      assert.equal(data.targets[0].text,draft.whereYouLeftOff[0].text);
-      assert.ok(data.targets[0].reasons[0].includes("Wrong person"));
-      assert.ok(Object.keys(data.passages).every(id=>id.startsWith("S1E3.")));
-      assert.doesNotMatch(JSON.stringify(req),/Mark's decision|Mark returns to the office|S1E4|Zorvia/);
-      return {edits:[{index:4,text:"Mark leaves the office and goes back to his home.",refs:[9]}]};
-    }
-    if(stage==="recheck")reviewed++;
-    return reviewFixture(req,stage==="recheck"||!data.closing);
+    if(stage==="fix")return {edits:[{index:2,text:"Mark returns.",refs:[5]}]};
+    return reviewFixture(req,[2]);
   });
-  assert.equal(reviewed,4);
-  assert.equal(story.premise,draft.premise.text);
-  assert.equal(story.seasons[0].paragraph,draft.seasons[0].paragraph.map(l=>l.text).join(" "));
+  assert.equal(story.seasons[0].paragraph,"Mark returns to the office.");
+});
+test("the repair cannot publish a later name even with an affirmative mock reviewer",async()=>{
+  const {input,draft,notes}=await storyFixture();
+  await assert.rejects(writeStory(input,notes,async(stage,req)=>{
+    assert.doesNotMatch(JSON.stringify(req),/Zorvia/);
+    if(stage==="write")return draft;
+    if(stage==="fix")return {edits:[{index:2,text:"Zorvia returns.",refs:[1]}]};
+    return reviewFixture(req,[2]);
+  }),/Unsafe/);
+});
+test("a later name in the draft blocks all review requests",async()=>{
+  const {input,draft,notes}=await storyFixture();
+  await assert.rejects(writeStory(input,notes,async stage=>{
+    assert.equal(stage,"write");
+    return {...draft,premise:{text:"Zorvia returns.",refs:[1]}};
+  }),/Unsafe/);
+});
+test("checked introductions have a supporting reference and never block an unknown name",async()=>{
+  const {story,input,refs}=await storyFixture();
+  const newRefs=[...refs,{...refs[0],person:{name:"Mark",role:"a nurse"},text:"Mark — a nurse"}];
+  input.sources[0].passages[0].text="Mark, a nurse, works in the clinic.";
+  story.cast=[];
+  story.premise="Mark greets Sam.";
+  bindRoles(story,roster(newRefs,input),newRefs);
+  assert.equal(story.premise,"Mark, a nurse, greets Sam.");
+  assert.deepEqual(story.sentenceRefs![0],[1,newRefs.length]);
+  assert.equal(guard(input,story),undefined);
+  assert.equal(story.cast.length,1);
+});
+test("a mention of a role elsewhere in the passage does not establish it",async()=>{
+  const {story,input,refs}=await storyFixture();
+  input.sources[0].passages[0].text="Mark gives the chef a letter.";
+  const all=[...refs,{...refs[0],person:{name:"Mark",role:"chef"},text:"Mark — chef"}];
+  assert.deepEqual(roster(all,input),[]);
+  story.premise="Mark's letter arrives.";
+  bindRoles(story,[{name:"Mark",role:"a chef",ref:1,episode:"S1E1"}],all);
+  assert.equal(story.premise,"Mark's letter arrives.");
+});
+test("removing a season or the only closing sentence blocks publication",async()=>{
+  const {story,input,refs}=await storyFixture();
+  for(const rejected of [[2,3],[4]]){
+    const results=await verifyDraft(input,story,refs,async(_,req)=>reviewFixture(req,rejected));
+    assert.throws(()=>finishStory(input,story,results,refs),VerificationError);
+  }
+});
+test("one supported ending survives with the exact matching citations",async()=>{
+  const {draft,input,refs}=await storyFixture();
+  draft.whereYouLeftOff.push({text:"Mark waits outside.",refs:[10]});
+  const story=assemble(draft,refs);
+  const results=await verifyDraft(input,story,refs,async(_,req)=>reviewFixture(req,[4]));
+  const output=finishStory(input,story,results,refs);
+  assert.equal(output.whereYouLeftOff,"Mark waits outside.");
+  assert.deepEqual(output.sentenceRefs!.at(-1),[10]);
+});
+test("missing, duplicate and stale verdicts fail closed",async()=>{
+  const {story,input,refs}=await storyFixture();
+  await assert.rejects(verifyDraft(input,story,refs,async()=>({checks:[]})),/Incomplete/);
+  await assert.rejects(verifyDraft(input,story,refs,async(_,req)=>{
+    const result=reviewFixture(req);
+    result.checks[0].index=2;
+    return result;
+  }),/duplicate/);
+  const checks=await verifyDraft(input,story,refs,async(_,req)=>reviewFixture(req));
+  story.premise="A different claim.";
+  assert.throws(()=>finishStory(input,story,checks,refs),/Stale/);
+});
+test("derived episode citations cannot be switched to another episode",async()=>{
+  const {input,story,refs}=await storyFixture();
+  story.sentenceEpisodes[0]=["S1E2"];
+  await assert.rejects(verifyDraft(input,story,refs,async()=>assert.fail()),/Wrong episode/);
+  story.sentenceEpisodes[0]=["S1E1"];
+  refs[0].ids=["S1E4.1"];
+  await assert.rejects(verifyDraft(input,story,refs,async()=>assert.fail()),/Invalid note/);
+});
+test("length is a soft target and trim never changes a retained sentence",async()=>{
+  const {input,draft,refs}=await storyFixture();
+  draft.seasons[0].paragraph.splice(1,0,{text:"Mark "+"waits ".repeat(105)+"here.",refs:[2]});
+  const story=assemble(draft,refs);
+  const results=await verifyDraft(input,story,refs,async(_,req)=>reviewFixture(req));
+  const final=finishStory(input,story,results,refs);
+  assert.equal(results[2].dropped,"Length trim");
+  assert.equal(final.premise,story.premise);
+  assert.deepEqual(final.sentenceRefs,[[1],[1,5],[9],[9]]);
+  final.premise="Mark waits.";
+  final.seasons[0].paragraph="Mark waits. Mark leaves.";
+  assert.equal(guard(input,final),undefined);
+});
+test("uncertain endings preserve attribution in both note extraction and its source check",async()=>{
+  const {input}=await storyFixture();
+  const source=input.sources[0];
+  source.passages=source.passages.slice(0,1);
+  source.passages[0].text="Mark could recover his memories, but the screen cuts to black.";
+  const checked=await createNotes(input,0,async(stage,req)=>{
+    assert.match(JSON.stringify(req),/Preserve conditionals and attribution/);
+    assert.doesNotMatch(JSON.stringify(req),/Zorvia|S1E4/);
+    if(stage==="notes")return {notes:[{text:"Mark recovers his memories.",ids:[1]},
+      {text:"Mark could recover his memories.",ids:[1]}],cast:[]};
+    return {checks:[{index:0,supported:false,ids:[],reason:"No confirmation"},
+      {index:1,supported:true,ids:["1"],reason:""}]};
+  });
+  assert.deepEqual(checked.notes.map(n=>n.text),["Mark could recover his memories."]);
+});
+test("surplus stop beats stay in order under the season heading and pass the same review",async()=>{
+  const {draft,input,notes}=await storyFixture();
+  draft.whereYouLeftOff.push({text:"Mark waits.",refs:[10]});
+  const result=await writeStory(input,notes,async(stage,req)=>{
+    if(stage==="write")return draft;
+    assert.equal(body(req).rows.length,5);
+    return reviewFixture(req);
+  });
+  assert.ok(result.seasons[0].paragraph.endsWith(draft.whereYouLeftOff[0].text));
+  assert.equal(result.whereYouLeftOff,"Mark waits.");
+  assert.deepEqual(result.sentenceRefs?.slice(-2),[[9],[10]]);
+});
+test("a negative decision cannot be treated as support because the reason sounds positive",async()=>{
+  const {story,input,refs}=await storyFixture();
+  const decisions=await verifyDraft(input,story,refs,async(_,req)=>{
+    const verdict=reviewFixture(req,[2]);
+    verdict.checks[1].reason="Looks supported.";
+    return verdict;
+  });
+  assert.equal(finishStory(input,story,decisions,refs).seasons[0].paragraph,"Mark returns to the office.");
+});
+test("the supplemental note is scoped to the eligible closing window and requires final-line proof",async()=>{
+  const {input,notes}=await storyFixture();
+  const last=input.sources.at(-1)!;
+  const tail=closingWindow(last,notes.at(-1)!)!;
+  assert.ok(tail.passages.length<=6);
+  assert.ok(tail.passages.every(p=>p.provider===last.passages[0].provider&&p.id.startsWith("S1E3.")));
+  assert.ok(tail.passages.every(p=>p.neighbours.every(id=>tail.passages.some(q=>q.id===id))));
+  input.sources[2]=tail;
+  let calls=0;
+  const result=await createNotes(input,2,async(stage,req)=>{
+    assert.doesNotMatch(JSON.stringify(req),/Zorvia|S1E4/);
+    if(stage==="notecheck")return {checks:[{index:0,supported:true,ids:["1"],reason:""}]};
+    calls++;
+    return {notes:[{text:"Mark waits.",ids:[calls===1?1:tail.passages.length]}],cast:[]};
+  },true);
+  assert.equal(calls,2);
+  assert.equal(closingWindow(last,result),undefined);
+});
+
+test("the paid benchmark covers every length at each stop including the cached repeat",()=>{
+  const runs=benchmarkCases();
+  assert.equal(runs.length,21);
+  for(let i=1;i<=7;i++){
+    const rows=runs.filter(r=>r.number===i);
+    assert.deepEqual(rows.map(r=>r.choice.length),["standard","detailed","short"]);
+  }
+  assert.deepEqual(runs.slice(0,3).map(r=>r.choice),runs.slice(-3).map(r=>r.choice));
+});
+test("cached paraphrases cannot reverse facts in drafting, revision or review",async()=>{
+  const {input,notes,draft}=await storyFixture();
+  const evidence=[
+    ["The courier arrived late.","The courier barely arrived in time."],
+    ["The nurse found Lee searching.","Lee found the nurse searching."],
+    ["A memory prompted the report.","During the report, a question triggered a memory."],
+    ["The speaker admitted the killing.","The speaker told a story about a dog instead."]
+  ];
+  evidence.forEach(([bad,actual],i)=>{
+    const p=input.sources[0].passages[i];
+    p.text=actual;
+    notes[0].notes[i]={text:bad,ids:[p.id]};
+  });
+  draft.premise.refs=[1,2,3,4];
+  const stages:string[]=[];
+  await writeStory(input,notes,async(stage,req)=>{
+    const text=req.messages[0].content[0].text;
+    stages.push(stage);
+    for(const [bad,actual] of evidence){
+      assert.ok(!text.includes(bad));
+      assert.ok(text.includes(actual));
+    }
+    if(stage==="write")return draft;
+    if(stage==="fix")return {edits:[{index:1,...draft.premise}]};
+    return reviewFixture(req,stage==="check"?[1]:[]);
+  });
+  assert.deepEqual(stages,["write","check","fix","recheck"]);
+});
+test("extractive notes preserve source order and never splice disjoint or competing accounts",async()=>{
+  const {input,notes}=await storyFixture();
+  const ps=input.sources[0].passages;
+  ps[0].text="Lee dies.";
+  ps[1].text="The nurse then discards the syringe.";
+  ps[3].text="An unrelated action follows.";
+  ps[4].provider="fandom";
+  ps[4].text="The order is reversed.";
+  notes[0].notes[0]={text:"Lee dies after the syringe is discarded.",ids:[ps[4].id,ps[1].id,ps[3].id,ps[0].id]};
+  const result=extractNotes(input,0,notes[0]).notes[0];
+  assert.equal(result.text,"Lee dies. The nurse then discards the syringe.");
+  assert.deepEqual(result.ids,[ps[0].id,ps[1].id]);
+});
+test("the ending takes precedence over a repeated beat without orphaning a season",async()=>{
+  const {input,draft,refs}=await storyFixture();
+  draft.seasons[0].paragraph[1]={...draft.whereYouLeftOff[0]};
+  const story=assemble(draft,refs);
+  const results=await verifyDraft(input,story,refs,async(_,req)=>reviewFixture(req));
+  const final=finishStory(input,story,results,refs);
+  assert.equal(results[2].dropped,"Repeated beat");
+  assert.equal(final.whereYouLeftOff,story.whereYouLeftOff);
+  assert.ok(!final.seasons[0].paragraph.includes(story.whereYouLeftOff));
+});
+
+test("a viewer reveal, a group exception and a character learning a fact need distinct proof",async()=>{
+  for(const [text,proof,reject] of [
+    ["Mark discovers his sister is the pilot.","A photograph reveals his sister is the pilot.",true],
+    ["Mark finds that his sister is the pilot.","Mark finds the photo, revealing his sister is the pilot.",true],
+    ["Mark discovers his sister is the pilot.","The photo reveals the truth and Mark learns his sister is the pilot.",false],
+    ["The room emptied except for Mark.","The workers escaped and Mark was outside.",true],
+    ["The room emptied except for Mark.","The room emptied except for Mark.",false],
+  ] as const){
+    const {draft,input,refs}=await storyFixture();
+    refs[0].text=proof;
+    draft.seasons[0].paragraph[0]={text,refs:[1]};
+    const story=assemble(draft,refs);
+    const results=await verifyDraft(input,story,refs,async(_,req)=>reviewFixture(req));
+    const output=finishStory(input,story,results,refs);
+    assert.equal(output.seasons[0].paragraph.includes(text),!reject);
+    assert.equal(results[1].supported,!reject);
+    assert.equal(output.whereYouLeftOff,story.whereYouLeftOff);
+  }
+});
+test("an unmarked backwards jump is cut while explicit flashbacks survive",async()=>{
+  for(const marker of ["","Earlier, "]){
+    const {draft,input,refs}=await storyFixture();
+    draft.seasons[0].paragraph=[{text:"Mark returns.",refs:[5]},{text:marker+"Mark waits.",refs:[1]}];
+    const story=assemble(draft,refs);
+    const results=await verifyDraft(input,story,refs,async(_,req)=>reviewFixture(req));
+    const final=finishStory(input,story,results,refs);
+    assert.equal(final.seasons[0].paragraph.includes("waits"),!!marker);
+  }
+});
+
+test("a shared subject alone cannot justify adding a second episode to a claim",async()=>{
+  const {draft,input,refs}=await storyFixture();
+  refs[0].text="Mark cooks a meal.";
+  refs[4].text="Mark drives home.";
+  for(const [text,expected] of [["Mark drives home.",false],["Mark cooks a meal and drives home.",true]] as const){
+    draft.seasons[0].paragraph[0]={text,refs:[1,5]};
+    const story=assemble(draft,refs);
+    const results=await verifyDraft(input,story,refs,async(_,req)=>reviewFixture(req));
+    finishStory(input,story,results,refs);
+    assert.equal(results[1].supported,expected);
+  }
+});
+test("when two lines retell the same evidence, keep the one with the outcome",async()=>{
+  const {draft,input,refs}=await storyFixture();
+  draft.seasons[0].paragraph=[
+    {text:"Mark slowly opens the office door with a key after the workers leave.",refs:[1]},
+    {text:"Mark opens the office door with a key after the workers leave and finds his lost badge on the floor.",refs:[1]}];
+  const story=assemble(draft,refs);
+  const results=await verifyDraft(input,story,refs,async(_,req)=>reviewFixture(req));
+  const final=finishStory(input,story,results,refs);
+  assert.equal(final.seasons[0].paragraph,draft.seasons[0].paragraph[1].text);
+  assert.equal(results[1].dropped,"Repeated beat");
 });

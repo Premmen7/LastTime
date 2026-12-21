@@ -9,6 +9,7 @@
     "lint": "eslint src scripts/web scripts/sources scripts/recap",
     "typecheck": "tsc --noEmit",
     "check": "npm run lint && npm run typecheck && npm test",
+    "test:recaps": "tsx scripts/recap/pass-test.ts --generate",
     "audit:shows": "tsx scripts/audit/index.ts",
     "db:setup": "tsx scripts/web/setup.ts",
     "test": "tsx --test scripts/recap/recap.test.ts scripts/web/usage.test.ts scripts/sources/sources.test.ts",

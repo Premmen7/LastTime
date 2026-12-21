@@ -9,6 +9,7 @@ import {cacheKey,fingerprint} from "../../src/lib/recap-key";
 import { shows } from "../../src/lib/catalog";
 import { loadEvidence } from "../sources/storage";
 import { savePremade } from "../recap/premade-cache";
+import type {Request} from "../recap/messages";
 import { episodeNotes } from "../recap/notes";
 import { startIngest } from "../../src/lib/ingests";
 import { prepare } from "../recap/sources";
@@ -48,18 +49,25 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     assert.equal((await todayUsage(db)).completed,0);
     const stop={show:"Wednesday",season:1,episode:1,length:"short" as const};
     const signal=AbortSignal.timeout(15000);
-    let noteCalls=0;
-    const fake=async(stage:string)=>{
+    let noteCalls=0,closingCalls=0;
+    const fake=async(stage:string,req:Request)=>{
       if(stage==="notecheck")return {checks:[0,1,2,3].map(index=>({index,supported:true,ids:["1"]}))};
+      if(req.messages[0].content[1].text.includes("ONE short note")){
+        closingCalls++;
+        return {notes:[{text:"A student leaves.",ids:[req.messages[0].content[0].text.split("\n").length]}],cast:[]};
+      }
       noteCalls++;
       return {notes:["A student arrives.","A student studies.","A student sleeps.","A student leaves."].map(text=>({text,ids:[1]})),cast:[]};
     };
     const first=await episodeNotes("wednesday",prepare(data,stop),fake,signal,db);
     const later=await episodeNotes("wednesday",prepare(data,{...stop,episode:2,length:"standard"}),fake,signal,db);
     assert.equal(noteCalls,2);
-    assert.deepEqual(first,later.slice(0,1));
+    assert.equal(closingCalls,2);
+    assert.deepEqual(first[0].notes.slice(0,4),later[0].notes);
+    assert.equal(first[0].notes.length,5);
     const again=await episodeNotes("wednesday",prepare(data,stop),fake,signal,db);
     assert.deepEqual(again,first);
+    assert.equal(closingCalls,2);
     assert.equal(noteCalls,2);
     const key = cacheKey({slug:"wednesday",season:1,episode:1,length:"short"},fingerprint(prepare(data,stop))), ip = "192.0.2.10";
     const premade={fingerprint:digest("saved"),slug:"wednesday",season:1,episode:8,length:"standard" as const,
