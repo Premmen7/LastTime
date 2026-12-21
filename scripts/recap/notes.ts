@@ -6,13 +6,13 @@ import { storyRequest, type Send } from "./messages";
 import { hints, type Input } from "./sources";
 
 export type Person={name:string;role:string};
-export type EvidenceNote={text:string;ids:string[]};
+export type EvidenceNote={text:string;ids:string[];contextIds?:string[]};
 export type Notes={notes:EvidenceNote[];cast:(Person & {ids:string[]})[]};
 export type EpisodeNotes=Notes & {episode:string};
 type Source=Input["sources"][number];
-export const notePrompt="Write 6–8 precise chronological notes (about 150–200 words total). Each note should paraphrase ONE primary line or a pair of adjacent lines. Use short clauses. Always include a note about the very last event in the Wikipedia account. Include ensemble choices, stakes, turning points and how deaths happen. Distinguish proposals from outcomes. Both accounts start at the beginning: finish with the actual final scene of the primary source. Prefer Wikipedia over Fandom. Each note MUST list the exact integer line numbers directly proving ALL its claims. Use 1–4 nearby lines per note. Record up to five named people in cast with one short, explicit occupation or relationship per person (1–5 words). Use the common name used by the narrative, not aliases or full legal names. Cite a line which DIRECTLY STATES the role, not simply a mention. No actions or backstory in roles. Avoid actor names, headings or episode codes.";
+export const notePrompt="Resolve pronouns against the adjacent lines. State who did what in each standalone note. Use full names from the episode cast where stated, never infer an identity. Cite the lines resolving names as well as the action. Write 6–8 precise chronological notes (about 150–200 words total). Each note should paraphrase ONE primary line or a pair of adjacent lines. Use short clauses. Always include a note about the very last event in the Wikipedia account. Include ensemble choices, stakes, turning points and how deaths happen. Distinguish proposals from outcomes. Both accounts start at the beginning: finish with the actual final scene of the primary source. Prefer Wikipedia over Fandom. Each note MUST list the exact integer line numbers directly proving ALL its claims. Use 1–4 nearby lines per note. Record up to five named people in cast with one short, explicit occupation or relationship per person (1–5 words). Use the fullest unambiguous name stated by this account. Prefer short occupation nouns, avoid pronouns. Cite a line which DIRECTLY STATES the role, not simply a mention. No actions or backstory in roles. Avoid actor names, headings or episode codes.";
 export const factPrompt="Independently check every clause in every item against ONLY the passage IDs allowed for that item. Give one check per index. Copy the original index exactly. Use ONLY IDs listed in each item. Use any subset that proves the statement, ignore unrelated passages. List proving IDs first. If supported, reason MUST be empty and supported true. Otherwise explain the unsupported claim in under ten words before setting supported false. Require direct support for roles, relationships, actors, timing, motives, outcome and cause. Do not infer an agreement from a discussion, a result from a plan or a fact from a character's assertion. Prefer Wikipedia. Accept faithful compression. Mark unsupported if any part lacks evidence. Return only exact supporting passage IDs as strings, and a brief reason for false, empty reason for true.";
-const noteCheckPrompt=factPrompt+" Passage numbers restart at 1 for each item. Never use evidence from another item. If names differ, require the item’s passages to establish the alias.";
+const noteCheckPrompt=factPrompt+" Look up context numbers in contextLines, not local IDs. The attached context may resolve identity and antecedents. Require the cited line itself to support the action. Reject unresolved subjects. Passage numbers restart at 1 for each item. Never use evidence from another item. If names differ, require the item’s passages to establish the alias.";
 export type Item={index:number;text:string;ids:string[]};
 type Result={index:number;supported:boolean;ids:string[];reason:string};
 export function verdicts(items:Item[],value:unknown){
@@ -38,7 +38,11 @@ export function validateNotes(input:Input,index:number,value:Notes):EpisodeNotes
     value.notes.some(n=>!safe(input,index,n.text)||!valid(n.ids))||
     value.cast.some(c=>!safe(input,index,c.name)||!safe(input,index,c.role)||!valid(c.ids)))
     throw new Error("Invalid episode notes "+source.episode);
-  return {episode:source.episode,notes:value.notes,cast:value.cast};
+  function contextual<T extends {ids:string[]}>(n:T){
+    const around=[...new Set(source.passages.filter(p=>n.ids.includes(p.id)).flatMap(p=>p.neighbours))].filter(id=>!n.ids.includes(id));
+    return around.length?{...n,contextIds:around}:n;
+  }
+  return {episode:source.episode,notes:value.notes.map(contextual),cast:value.cast.map(contextual)};
 }
 type Extraction={notes:{text:string;ids:number[]}[];cast:(Person & {ids:number[]})[]};
 export async function createNotes(input:Input,index:number,send:Send){
@@ -70,9 +74,9 @@ export async function createNotes(input:Input,index:number,send:Send){
     // Each item carries its own private numbered evidence. A model cannot
     // borrow another note's line number to create a valid citation.
     const local=items.map(item=>({...item,ids:item.ids.map((_,i)=>String(i+1)),
-      passages:item.ids.map((id,i)=>{const p=source.passages.find(p=>p.id===id)!;return {id:String(i+1),provider:p.provider,text:p.text};})}));
+      passages:item.ids.map((id,i)=>{const p=source.passages.find(p=>p.id===id)!;return {id:String(i+1),provider:p.provider,text:p.text,context:p.neighbours.map(id=>source.passages.findIndex(q=>q.id===id)+1)};})}));
     const check=await send("notecheck",storyRequest("notecheck",noteCheckPrompt,
-      JSON.stringify(local),{count:local.length},input.stop.length)) as {checks:Result[]};
+      JSON.stringify({items:local,contextLines:source.passages.map((p,i)=>[i+1,p.text])}),{count:local.length},input.stop.length)) as {checks:Result[]};
     const issues=verdicts(local,check);
     function checked<T extends {ids:string[]}>(n:T,i:number){
       if(issues[i])return [];
@@ -131,7 +135,7 @@ export async function episodeNotes(slug:string,input:Input,send:Send,signal:Abor
   }
   let cursor=0;
   let error:unknown;
-  await Promise.all(Array.from({length:6},async()=>{
+  await Promise.all(Array.from({length:4},async()=>{
     while(cursor<input.sources.length && !error){
       const index=cursor++;
       try {result[index]=await load(index);} catch(e){error=e;}

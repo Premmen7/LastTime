@@ -117,7 +117,7 @@ export function prepare(audit: Audit|Evidence, stop: Stop) {
     const items=combined(ep);
     const credits=[];
     const seen=new Set<string>();
-    const passages=[];
+    const passages:{id:string;text:string;provider:"wikipedia"|"fandom"}[]=[];
     let n=0;
     for(const item of items){
       const {lines,clipped}=plot(item.text);
@@ -134,9 +134,15 @@ export function prepare(audit: Audit|Evidence, stop: Stop) {
       if(passages.length>start)credits.push({episode,provider:item.provider,url:item.url,title:item.title,
         license:item.license,revision:item.revision});
     }
+    // Neighbours are computed after spoiler filtering. Never join accounts
+    // or hop over a removed source line.
+    const windows=passages.map((p,i)=>({...p,neighbours:[-2,-1,1,2].flatMap(offset=>{
+      const q=passages[i+offset];
+      return q?.provider===p.provider && Number(q.id.split(".")[1])-Number(p.id.split(".")[1])===offset?[q.id]:[];
+    })}));
     const primary=credits[0];
     return {episode,provider:primary?.provider??"wikipedia",url:primary?.url??"",license:primary?.license,
-      revision:primary?.revision??null,credits,passages};
+      revision:primary?.revision??null,credits,passages:windows};
   });
   return { stop: { ...stop, show: audit.show }, sources, dropped, laterNames };
 }

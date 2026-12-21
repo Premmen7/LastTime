@@ -14,7 +14,8 @@ import { BudgetStop, Ledger, maximum } from "./budget";
 import { suite } from "./suite";
 import { presentStory, renderStory } from "../../src/lib/recap-service";
 import { fingerprint,cacheKey,choiceFromKey } from "../../src/lib/recap-key";
-import { mergeRepair, repairTargets, assemble, guard, references, verifyDraft, introductions, writeStory, type Story } from "./story";
+import { aliases,bindRoles,roster } from "./roles";
+import { aligned,asDraft,planRepair,applyEdits,type Decision, assemble, guard, references, verifyDraft, introductions, writeStory, type Story } from "./story";
 import { provider, storyRequest, type Request } from "./messages";
 import { createNotes, validateNotes } from "./notes";
 import { isRole } from "./characters";
@@ -148,7 +149,7 @@ test("later people, places, events, commentary and Fandom sections cannot enter 
     "In season 2, a surprise awaits. This is later revealed to be false.\nBehind the scenes\nSecrets leak.";
   second.sources.wikipedia.text = "Zorvia arrives at Port Zenda on Lantern Day.";
   const input = prepare(audit, { show: "Arcane", season: 1, episode: 1, length: "short" });
-  assert.deepEqual(input.sources[0].passages, [{ id: "S1E1.1", text: "Vi returns.", provider:"fandom" }]);
+  assert.deepEqual(input.sources[0].passages, [{ id: "S1E1.1", text: "Vi returns.", provider:"fandom", neighbours:[] }]);
   assert.equal(input.dropped.length, 6);
   assert.doesNotMatch(JSON.stringify(input), /Zorvia|Zenda|Lantern|Secrets leak/);
 });
@@ -585,7 +586,7 @@ async function storyFixture(){
 }
 function reviewFixture(request:Request,supported=true){
   const {items}=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!);
-  return {checks:items.map((item:{index:number;ids:string[]})=>({...item,people:[{name:"Mark",role:""}],supported,reason:supported?"":"Wrong person"}))};
+  return {checks:items.map((item:{index:number;ids:string[]})=>({...item,actions:[{action:"works",sourceActor:"Mark",claimActor:"Mark",sourceTarget:"",claimTarget:"",matched:true}],people:[{name:"Mark",role:""}],supported,reason:supported?"":"Wrong person"}))};
 }
 
 test("each note call sees just its episode, with no earlier or future passages",async()=>{
@@ -598,7 +599,8 @@ test("each note call sees just its episode, with no earlier or future passages",
     assert.equal(body.messages[0].content[0].text,input.sources[1].passages.map((p,i)=>(i+1)+" "+p.provider+": "+p.text).join("\n"));
     return {notes:notes[1].notes.map(n=>({...n,ids:[1]})),cast:[]};
   });
-  assert.deepEqual(result,notes[1]);
+  assert.deepEqual(result.notes.map(({text,ids})=>({text,ids})),notes[1].notes);
+  assert.ok(result.notes[0].contextIds?.length);
 });
 
 test("unsupported notes fail twice and are never cached with supported siblings",async()=>{
@@ -610,7 +612,7 @@ test("unsupported notes fail twice and are never cached with supported siblings"
     return {checks:[{index:0,supported:true,ids:["1"]},{index:1,supported:false,ids:[],reason:"unsupported"}]};
   });
   assert.equal(checks,2);
-  assert.deepEqual(result.notes,[{text:"Mark waits.",ids:[input.sources[0].passages[0].id]}]);
+  assert.deepEqual(result.notes.map(({text,ids})=>({text,ids})),[{text:"Mark waits.",ids:[input.sources[0].passages[0].id]}]);
 });
 
 test("invalid or out-of-range episode notes never enter a writer prompt",async()=>{
@@ -722,23 +724,28 @@ test("a whole-story correction receives the supported context without deleting l
     const context=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!);
     assert.doesNotMatch(JSON.stringify(request),/Zorvia|S1E4/);
     if(stage==="write"||stage==="fix"){
-      assert.equal(context.passages,undefined);
-      if(stage==="fix")assert.deepEqual(context.previous,draft);
+      if(stage==="write")assert.equal(context.passages,undefined);
+      if(stage==="fix"){
+        assert.ok(Object.keys(context.passages).length);
+        assert.equal(context.previous,undefined);
+        assert.equal(context.targets.length,4);
+        return {edits:context.targets};
+      }
       return draft;
     }
     const passages=JSON.parse(request.messages[0].content[0].text);
     assert.deepEqual(passages.map((p:{id:string})=>p.id),context.items[0].ids);
     return reviewFixture(request,stage==="recheck");
   });
-  assert.deepEqual(stages,["write",...Array(4).fill("check"),"fix",...Array(4).fill("recheck")]);
+  assert.deepEqual(stages,["write",...Array(4).fill("check"),...Array(4).fill("escalate"),"fix",...Array(4).fill("recheck")]);
   assert.deepEqual(result.seasons,(await storyFixture()).story.seasons);
 });
 
 test("a correction with a later character cannot be published",async()=>{
   const {input,draft,notes}=await storyFixture();
   await assert.rejects(writeStory(input,notes,async stage=>{
-    if(stage==="check")return {problems:[{type:"wrong person",problem:"Incorrect name",fix:"Correct name"}]};
-    return stage==="write" ? draft : {...draft,cast:[{name:"Zorvia",role:"a manager"}]};
+    if(stage==="check")return {checks:[{index:0,supported:true,ids:[],reason:""}]};
+    return stage==="write" ? draft : {edits:[1,2,3,4].map(index=>({index,text:"Zorvia is here.",refs:[1]}))};
   }),/Unsafe/);
 });
 
@@ -790,12 +797,13 @@ test("after a flagged correction the guard can retry once without sharing the fl
     calls.push(stage);
     assert.doesNotMatch(JSON.stringify(request),/Zorvia/);
     if(stage==="write")return draft;
-    if(stage==="check"||stage==="recheck")return reviewFixture(request,stage==="recheck");
-    if(calls.filter(s=>s==="fix").length===1)return {...draft,cast:[{name:"Zorvia",role:"manager"}]};
-    return {...draft,premise:{text:"Mark is a Lumon employee.",refs:[1]}};
+    const data=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!);
+    if(stage!=="fix")return reviewFixture(request,stage==="recheck"||data.items[0].text!==draft.premise.text);
+    const text=calls.filter(s=>s==="fix").length===1?"Zorvia returns.":"Mark is a Lumon employee.";
+    return {edits:[{index:1,text,refs:[1]}]};
   });
   assert.equal(edited.premise,"Mark is a Lumon employee.");
-  assert.deepEqual(calls,["write",...Array(4).fill("check"),"fix","fix",...Array(4).fill("recheck")]);
+  assert.deepEqual(calls,["write",...Array(4).fill("check"),"escalate","fix","fix",...Array(4).fill("recheck")]);
 });
 
 test("a supported multi-episode story needs just a writer and a single pass of isolated checks",async()=>{
@@ -825,7 +833,7 @@ test("a rewrite is rechecked and cannot publish a new unsupported ending",async(
     calls.push(stage);
     assert.doesNotMatch(JSON.stringify(request),/Zorvia|S1E4/);
     if(stage==="write")return draft;
-    if(stage==="fix")return {...draft,whereYouLeftOff:[{text:"Mark takes a flight to the other side of the country.",refs:[9]}]};
+    if(stage==="fix")return {edits:[{index:4,text:"Mark takes a flight to the other side of the country.",refs:[9]}]};
     const closing=JSON.parse(request.messages[0].content[1].text.split("\n").at(-1)!).closing;
     if(closing)assert.doesNotMatch(request.messages[0].content[0].text,/S1E[12]\./);
     return reviewFixture(request,!closing);
@@ -895,7 +903,7 @@ test("a supported sentence must prove every cited episode, not just one",async()
     return reply;
   },false);
   assert.equal(issues.length,1);
-  assert.match(issues[0],/unrelated note refs 5/);
+  assert.match(issues[0],/Wrong episode/);
 });
 
 test("the checker cannot add a cast description absent from the prose",async()=>{
@@ -910,34 +918,148 @@ test("the checker cannot add a cast description absent from the prose",async()=>
   assert.equal(story.cast.length,1);
 });
 
-test("the writer only gets checked notes and the reviewer gets only original cited text",async()=>{
+test("the writer only gets checked notes and the reviewer gets cited text and eligible neighbours only",async()=>{
   const {input,draft,notes}=await storyFixture();
   input.sources[0].passages[0].text="SourceOnly.";
-  input.sources[0].passages[1].text="UncitedPassage.";
+  input.sources[0].passages[1].text="ContextOnly.";
+  input.sources[0].passages[3].text="UncitedPassage.";
   notes[0].notes[0].text="CheckedNoteOnly.";
   await writeStory(input,notes,async(stage,request)=>{
     const text=JSON.stringify(request);
     assert.doesNotMatch(text,/UncitedPassage/);
     if(stage==="write"){
       assert.match(text,/CheckedNoteOnly/);
-      assert.doesNotMatch(text,/SourceOnly/);
+      assert.doesNotMatch(text,/SourceOnly|ContextOnly/);
       return draft;
     }
     assert.doesNotMatch(text,/CheckedNoteOnly/);
-    if(text.includes("S1E1"))assert.match(text,/SourceOnly/);
+    if(text.includes("S1E1")){assert.match(text,/SourceOnly/);assert.match(text,/ContextOnly/);}
     return reviewFixture(request);
   });
 });
 test("localized fixes preserve every unflagged line and citation",async()=>{
-  const {draft}=await storyFixture();
-  const targets=repairTargets(draft,["Sentence 2: wrong action"]);
+  const {draft,story}=await storyFixture();
+  const targets=planRepair(story,["Sentence 2: wrong action"],[60,90,76]).targets.map(t=>t.index);
   assert.deepEqual(targets,[2]);
-  const revision=structuredClone(draft);
-  revision.premise.text="Unrequested change.";
-  revision.premise.refs=[2];
-  revision.seasons[0].paragraph[0].text="Corrected action.";
-  const result=mergeRepair(draft,revision,targets);
+  const result=applyEdits(draft,targets,[{index:2,text:"Corrected action.",refs:[1]}],false);
   assert.deepEqual(result.premise,draft.premise);
+  assert.deepEqual(result.whereYouLeftOff,draft.whereYouLeftOff);
   assert.equal(result.seasons[0].paragraph[0].text,"Corrected action.");
-  assert.equal(repairTargets(draft,["Length is 100 words"]),undefined);
+  assert.throws(()=>applyEdits(draft,targets,[{index:1,text:"Unrequested change.",refs:[2]}],false));
+});
+
+test("identity alignment blocks reversed actors and targets",()=>{
+  assert.equal(aligned([{action:"reveals",claimActor:"Jesse",claimTarget:"Gus",sourceActor:"Walt",sourceTarget:"Jesse",matched:true}]),false);
+});
+test("length-only changes preserve citations and unselected lines",async()=>{
+  const {story}=await storyFixture();
+  const plan=planRepair(story,["Length is incorrect"],[80,100,90]);
+  assert.ok(plan.lengthOnly);
+  const original=asDraft(story);
+  const result=applyEdits(original,[2],[{index:2,text:"Mark works at the office.",refs:[99]}],true);
+  assert.deepEqual(result.premise,original.premise);
+  assert.deepEqual(result.seasons[0].paragraph[0].refs,original.seasons[0].paragraph[0].refs);
+  assert.throws(()=>applyEdits(original,[2],[{index:3,text:"Changed.",refs:[1]}],false));
+});
+test("roles bind before validation and carry the verified passage citation",async()=>{
+  const {story,refs}=await storyFixture();
+  const role={...refs[4],person:{name:"Mark",role:"employee"}};
+  const all=[...refs,role];
+  story.premise="Mark, an employee, works at the office.";
+  bindRoles(story,roster(all),all);
+  assert.equal(story.premise,"Mark, an employee, works at the office.");
+  assert.deepEqual(story.sentenceEpisodes[0],["S1E1","S1E2"]);
+});
+test("role evidence never inserts a label or papers over a missing introduction",async()=>{
+  const {story,refs}=await storyFixture();
+  const all=[...refs,{...refs[4],person:{name:"Mark",role:"a chef"}}];
+  story.premise="Mark gives the owner a letter.";
+  bindRoles(story,roster(all),all);
+  assert.equal(story.premise,"Mark gives the owner a letter.");
+  assert.deepEqual(story.sentenceEpisodes[0],["S1E1"]);
+  assert.match(introductions(story,["Mark"]).join(" "),/Mark/);
+});
+test("only a nickname explicitly stated in eligible passages resolves an alias",async()=>{
+  const {input}=await storyFixture();
+  input.sources[0].passages[0].text='Walter "Walt" White arrives.';
+  const names=aliases(input);
+  assert.equal(names.get("Walt"),"Walter");
+  assert.equal(names.get("Walt White"),"Walter White");
+  assert.equal(names.has("Zorvia"),false);
+});
+test("only unsupported lines go to Sonnet, and only on an otherwise valid story",async()=>{
+  const {input,story,refs}=await storyFixture();
+  const decisions:Decision[]=[];
+  const errors=await verifyDraft(input,story,refs,async(stage,req)=>{
+    const data=JSON.parse(req.messages[0].content[1].text.split("\n").at(-1)!);
+    if(stage==="escalate"){
+      assert.ok(data.closing);
+      assert.equal(req.model,sonnet);
+      assert.doesNotMatch(JSON.stringify(req),/Zorvia|S1E4|Mark's decision/);
+    }
+    return reviewFixture(req,stage==="escalate"||!data.closing);
+  },false,{escalate:true,decisions});
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(decisions.filter(d=>d.escalated).map(d=>[d.index,d.overturned]),[[3,true]]);
+  story.seasons[0].paragraph="Mark waits. Mark returns.";
+  await verifyDraft(input,story,refs,async(stage,req)=>{
+    assert.equal(stage,"check");
+    return reviewFixture(req,false);
+  },false,{escalate:true});
+});
+test("length repair only changes selected lines and rechecks every sentence and original meaning",async()=>{
+  const {input,notes,draft}=await storyFixture();
+  draft.seasons[0].paragraph[0].text="Mark waits. ";
+  let checks=0,originals=0;
+  await writeStory(input,notes,async(stage,req)=>{
+    const data=JSON.parse(req.messages[0].content[1].text.split("\n").at(-1)!);
+    if(stage==="write")return draft;
+    if(stage==="fix"){
+      assert.equal(data.lengthOnly,true);
+      assert.equal(data.min,60);
+      assert.equal(data.max,90);
+      assert.ok(data.current<60);
+      return {edits:data.targets.map((t:{index:number;text:string})=>({...t,
+        text:t.index===2?"Mark waits in the office for a long time and tries to find out why the man who ran his department has left and has not returned to work in all the time they have spent apart.":t.text,
+        refs:[999]}))};
+    }
+    if(stage==="recheck"){checks++;if(data.original)originals++;}
+    return reviewFixture(req);
+  });
+  assert.equal(checks,4);
+  assert.equal(originals,4);
+});
+test("neighbour windows stop at a filtered sentence, a provider change and the chosen episode",async()=>{
+  const audit=await loadShow(root,"Arcane");
+  const [first,second]=audit.episodes;
+  first.sources.wikipedia.text="Vi arrives. In the next episode, Zorvia appears. Vi walks. She waits.";
+  first.sources.fandom.text="Vi looks around. She returns.";
+  second.sources.wikipedia.text="Zorvia returns.";
+  const input=prepare(audit,{show:"Arcane",season:1,episode:1,length:"short"});
+  assert.equal(input.sources.length,1);
+  const rows=input.sources[0].passages;
+  assert.deepEqual(rows.map(p=>p.neighbours),[[],["S1E1.4"],["S1E1.3"],["S1E1.6"],["S1E1.5"]]);
+  assert.doesNotMatch(JSON.stringify(rows),/Zorvia|S1E2/);
+});
+test("a localized repair sees only the rejected sentence and its evidence, then rechecks all lines",async()=>{
+  const {input,draft,notes}=await storyFixture();
+  let reviewed=0;
+  const story=await writeStory(input,notes,async(stage,req)=>{
+    if(stage==="write")return draft;
+    const data=JSON.parse(req.messages[0].content[1].text.split("\n").at(-1)!);
+    if(stage==="fix"){
+      assert.equal(data.targets.length,1);
+      assert.equal(data.targets[0].index,4);
+      assert.equal(data.targets[0].text,draft.whereYouLeftOff[0].text);
+      assert.ok(data.targets[0].reasons[0].includes("Wrong person"));
+      assert.ok(Object.keys(data.passages).every(id=>id.startsWith("S1E3.")));
+      assert.doesNotMatch(JSON.stringify(req),/Mark's decision|Mark returns to the office|S1E4|Zorvia/);
+      return {edits:[{index:4,text:"Mark leaves the office and goes back to his home.",refs:[9]}]};
+    }
+    if(stage==="recheck")reviewed++;
+    return reviewFixture(req,stage==="recheck"||!data.closing);
+  });
+  assert.equal(reviewed,4);
+  assert.equal(story.premise,draft.premise.text);
+  assert.equal(story.seasons[0].paragraph,draft.seasons[0].paragraph.map(l=>l.text).join(" "));
 });

@@ -4,7 +4,7 @@ import { compactVersion, recapVersion } from "./recap-version";
 import { annotate, type Character } from "../../scripts/recap/characters";
 import { episodeNotes } from "../../scripts/recap/notes";
 import { provider, type Charge, type Request } from "../../scripts/recap/messages";
-import { guard, parts, VerificationError, writeStory, type Story } from "../../scripts/recap/story";
+import { guard, parts, VerificationError, writeStory, type Story, type Decision } from "../../scripts/recap/story";
 import { sufficient, unavailable, sentences, type Input } from "../../scripts/recap/sources";
 
 export function presentStory(input:Input,story:Story):Recap {
@@ -32,6 +32,7 @@ export function renderStory(input:Input,story:Story):Recap {
 }
 
 type Options={
+  decisions?:Decision[];
   signal:AbortSignal;
   onStage?:(stage:"writing"|"checking")=>Promise<void>;
   onRetry?:(reason:string,rejected?:Story)=>void;
@@ -51,9 +52,9 @@ export async function generateRecap(q:Choice,input:Input,options:Options){
   const notes=await episodeNotes(q.slug,input,send,options.signal);
   const ready=Date.now();
   const story=await writeStory(input,notes,async(stage,request)=>{
-    await options.onStage?.(stage==="check"||stage==="recheck"?"checking":"writing");
+    await options.onStage?.(stage==="check"||stage==="recheck"||stage==="escalate"?"checking":"writing");
     return send(stage,request);
-  },options.onRetry);
+  },options.onRetry,options.decisions);
   const recap=presentStory(input,story);
   return {...q,fingerprint:fingerprint(input),version:q.length==="short" ? compactVersion : recapVersion,created:new Date().toISOString(),
     calls,usd:calls.reduce((n,c)=>n+c.usd,0),ms:Date.now()-start,notesMs:ready-start,story,recap};
