@@ -7,9 +7,40 @@ import { currentKey } from "./recap-version";
 export const dailyLimit = 50;
 const hourlyLimit = 10;
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-export type Limit = { limit: "daily" } | { limit: "hourly"; retry: number };
+export class DollarLimitError extends Error {}
+export type Limit = {limit:"dollars"} | { limit: "daily" } | { limit: "hourly"; retry: number };
 type Reader = Pick<PoolClient, "query">;
 const midnight = "(date_trunc('day', now() at time zone 'America/Toronto') at time zone 'America/Toronto')";
+
+const monthStart=midnight.replace("'day'","'month'");
+export function ceiling(value:string|undefined,fallback:number){
+  if(!value?.trim())return fallback;
+  return /^\d+(?:\.\d+)?$/.test(value.trim()) && Number.isFinite(Number(value)) ? Number(value) : 0;
+}
+export async function canSpend(db:Reader,extra=0){
+  const day=ceiling(process.env.LASTTIME_DAILY_USD,1.50);
+  const month=ceiling(process.env.LASTTIME_MONTHLY_USD,40);
+  const {rows:[row]}=await db.query(`select
+    coalesce(sum(usd) filter (where created >= ${midnight}),0) + $1::numeric ${extra?'<=':'<'} $2::numeric
+    and coalesce(sum(usd),0) + $1::numeric ${extra?'<=':'<'} $3::numeric as allowed
+    from lasttime.costs where created >= ${monthStart}`,[extra,day,month]);
+  return row.allowed===true;
+}
+
+// Serialize only the credit reservation. Release the transaction before calling
+// the model. If a worker disappears the unresolved maximum stays charged.
+export async function holdCost(db:PoolClient,id:string,maximum:number){
+  await db.query("select pg_advisory_xact_lock(767791022)");
+  if(!await canSpend(db,maximum))throw new DollarLimitError();
+  const result=await db.query(`insert into lasttime.costs(id,cache_key,created,usd,status)
+    select id,cache_key,created,$2,'pending' from lasttime.reservations
+    where id=$1 and lease_until>now() and created>=${midnight}
+    on conflict(id) do update set usd=lasttime.costs.usd+excluded.usd`,[id,maximum]);
+  if(!result.rowCount)throw new Error("Expired billing window");
+}
+export async function settleCost(db:Reader,id:string,maximum:number,actual:number){
+  await db.query("update lasttime.costs set usd=greatest(0,usd-$2::numeric+$3::numeric) where id=$1",[id,maximum,actual]);
+}
 
 export async function todayUsage(db: Reader = database()) {
   const result = await db.query<{ date: string; usd: number; completed: number }>(`
@@ -32,7 +63,7 @@ export async function cached(key: string | string[], db: Reader = database()): P
 
 type Reservation = { id: string } | { hit: Recap } | { pending: string } | Limit;
 export type Progress = "reading" | "writing" | "checking";
-export type Failure = "verification" | "timeout" | "api" | "database" | "internal";
+export type Failure = "dollars" | "verification" | "timeout" | "api" | "database" | "internal";
 
 // A killed function cannot run a finally block. Reap expired leases on
 // polling and admission, even when the original visitor has closed the tab.
@@ -43,14 +74,17 @@ async function expire(db: Reader, id?: string) {
   ) update lasttime.costs set status='failed' where status='pending' and id in (select id from expired)`,[id ?? null]);
 }
 
-export async function status(id: string, db: Reader = database()) {
+export async function status(id: string, db: Reader = database(), fresh?: (key:string)=>Promise<boolean>) {
   const read = async () => (await db.query<{
     stage: Progress | "complete" | "failed"; failure: Failure; expired: boolean; cache_key: string;
   }>("select stage,failure,lease_until<=now() expired,cache_key from lasttime.reservations where id=$1",[id])).rows[0];
   let row = await read();
   if (row?.expired) { await expire(db,id); row = await read(); }
   if (!row) return;
-  if (row.stage === "complete") return { recap: await cached(row.cache_key,db) };
+  if (row.stage === "complete") {
+    if(fresh && !await fresh(row.cache_key))return;
+    return {recap:await cached(row.cache_key,db)};
+  }
   if (row.stage === "failed") return { failure: row.failure };
   return { stage: row.stage };
 }
@@ -76,11 +110,12 @@ export async function reserve(db: PoolClient, key: string, visitor: string, ip: 
       count(*) filter (where created >= ${midnight} and (stage<>'failed' or exists
         (select 1 from lasttime.costs c where c.id=r.id and c.usd>0)))::int as daily,
       (array_agg(ceil(extract(epoch from created + interval '1 hour' - now()))::int order by created desc)
-        filter (where stage<>'failed' and visitor=$2 and created>now()-interval '1 hour'))[$4::int] as visitor_retry,
+        filter (where visitor=$2 and created>now()-interval '1 hour'))[$4::int] as visitor_retry,
       (array_agg(ceil(extract(epoch from created + interval '1 hour' - now()))::int order by created desc)
-        filter (where stage<>'failed' and ip=$3 and created>now()-interval '1 hour'))[$4::int] as ip_retry
+        filter (where ip=$3 and created>now()-interval '1 hour'))[$4::int] as ip_retry
     from lasttime.reservations r`, [key, visitorHash, ipHash, hourlyLimit]);
   if (counts.busy) return { pending: counts.busy };
+  if (!await canSpend(db)) return {limit:"dollars"};
   if (counts.daily >= dailyLimit) return { limit: "daily" };
   const retry = Math.max(counts.visitor_retry ?? 0, counts.ip_retry ?? 0);
   if (retry) return { limit: "hourly", retry };
@@ -103,7 +138,7 @@ export async function finish(db: PoolClient, id: string, usd: number, document?:
   if (!claimed.rowCount) { await expire(db,id); return; }
   if (document) await db.query(`insert into lasttime.recaps(cache_key,document)
     select cache_key,$2::jsonb from lasttime.reservations where id=$1 on conflict do nothing`, [id, document]);
-  if (usd || document) await recordCost(db, id, usd, document ? "complete" : "failed");
+  await recordCost(db, id, usd, document ? "complete" : "failed");
 }
 
 export async function reportProblem(key: string, reason: string, note: string, db: Reader = database()) {

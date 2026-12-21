@@ -2,7 +2,8 @@
 // Uses the site's versioned cache, never the public route or its quotas.
 import { mkdirSync, openSync, readFileSync, writeFileSync, closeSync, unlinkSync } from "node:fs";
 import { loadEvidence } from "../sources/storage";
-import { cacheKey, type Choice, type Selection, type Size } from "../../src/lib/catalog";
+import {cacheKey,fingerprint} from "../../src/lib/recap-key";
+import { type Choice, type Selection, type Size } from "../../src/lib/catalog";
 import { database, closeDatabase } from "../../src/lib/database";
 import { generateRecap } from "../../src/lib/recap-service";
 import { ProviderError } from "./messages";
@@ -59,12 +60,13 @@ async function main(){
   // Visit one finale per show before moving on to longer histories.
   plan.sort((a,b)=>a.season-b.season);
   let stopped=false;
-  const saved=async(q:Choice)=>(await db.query("select document from lasttime.recaps where cache_key=$1",
-    [cacheKey(q)])).rows[0]?.document;
+  const saved=async(key:string)=>(await db.query("select document from lasttime.recaps where cache_key=$1",
+    [key])).rows[0]?.document;
   async function make(q:Choice){
-    const key=cacheKey(q);
+    const input=prepare(data.get(q.slug)!,{...q,show:q.slug});
+    const key=cacheKey(q,fingerprint(input));
     if(stopped) return;
-    if(await saved(q)){console.log("cached",key);return;}
+    if(await saved(key)){console.log("cached",key);return;}
     if(!retry && ledger.entries.some(e=>e.key===key && (e.status==="failed" || e.holds.some(Boolean)))){
       console.log("previously failed or unresolved",key);return;
     }
@@ -73,7 +75,6 @@ async function main(){
     const start=Date.now();
     const finish=(status:string,reason?:string)=>ledger.finish(row,status,Date.now()-start,reason);
     try {
-      const input=prepare(data.get(q.slug)!,{...q,show:q.slug});
       const doc=await generateRecap(q,input,{
         signal:AbortSignal.timeout(180000),
         reserve:request=>ledger.reserve(row,maximum(request.model,request)),

@@ -93,8 +93,9 @@ test("long combined plots exclude later names, articles, headings and future hin
   assert.doesNotMatch(JSON.stringify(input),/Zorvia|Observatory|Forbidden|will later|Ignored|leak/);
   const notes=await createNotes(input,0,async(_,body)=>{
     assert.doesNotMatch(JSON.stringify(body),/Zorvia|Observatory|Forbidden|will later|Ignored|leak/);
+    if(_==="notecheck")return {checks:[0,1,2,3].map(index=>({index,supported:true,ids:["1"]}))};
     assert.match(JSON.stringify(body),/fandom: Sam drives home/);
-    return {notes:["Sam waits.","Sam walks.","Sam drives.","Sam leaves.","Zorvia waits."],cast:[]};
+    return {notes:["Sam waits.","Sam walks.","Sam drives.","Sam leaves.","Zorvia waits."].map(text=>({text,ids:[1]})),cast:[]};
   });
   assert.equal(notes.notes.length,4);
 });

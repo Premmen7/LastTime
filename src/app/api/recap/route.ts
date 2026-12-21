@@ -3,7 +3,7 @@ import { after, type NextRequest } from "next/server";
 import { jsonPost, visitorIp } from "@/lib/request";
 import { unavailable } from "../../../../scripts/recap/sources";
 import { available, parseChoice } from "@/lib/episodes";
-import { admit, runJob } from "@/lib/recaps";
+import { admit, runJob, freshKey } from "@/lib/recaps";
 import { status, type Failure, type Progress } from "@/lib/usage";
 
 export const runtime = "nodejs";
@@ -14,7 +14,8 @@ const reply = (body: unknown, code: number, headers = {}) =>
 const pending = (job: string, stage: Progress) => reply({job,stage,pending:true},202);
 const errorText: Record<Failure,string> = {
   timeout: "This recap took too long. Please try again.",
-  verification: "We couldn’t verify a complete recap through this episode. Please try again.",
+  verification: unavailable,
+  dollars: "We've hit today's limit, saved recaps still work",
   database: "The recap database is temporarily unavailable.",
   api: "The writing or fact-checking service didn’t respond successfully.",
   internal: "We couldn’t finish preparing this recap.",
@@ -30,9 +31,10 @@ export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("job");
   if (!id || !/^[a-f0-9-]{36}$/.test(id)) return reply({error:"Invalid recap request."},400);
   try {
-    const result = await status(id);
+    const result = await status(id,undefined,freshKey);
     if (result?.stage) return pending(id,result.stage);
     if (result?.recap) return reply(result.recap,200,{"X-Recap-Cache":"HIT"});
+    if(result?.failure==="dollars")return reply({paused:true,error:errorText.dollars},429);
     if (result?.failure) return reply({error:errorText[result.failure] ?? errorText.internal},422);
     return reply({error:"This recap request expired. Please try again."},410);
   } catch { return databaseError(); }
@@ -51,14 +53,16 @@ export async function POST(req: NextRequest) {
     if (!choice) return reply({error:"Select a valid show, episode and length."},400);
     if(!await available(choice)) return reply({error:unavailable},422);
     const slot = await admit(choice,visitor,ip);
+    if ("unavailable" in slot)return reply({error:unavailable},422);
     if ("hit" in slot) return reply(slot.hit,200,{"X-Recap-Cache":"HIT"});
     if ("pending" in slot) return pending(slot.pending,"reading");
     if ("limit" in slot) {
+      if(slot.limit==="dollars")return reply({paused:true,error:errorText.dollars},429);
       if (slot.limit === "daily") return reply({paused:true,error:"New recaps are paused for today."},429);
       return reply({error:"This browser or network has reached 10 new recaps this hour. Try again in " +
         Math.ceil(slot.retry/60) + " min. Saved recaps are still available."},429,{"Retry-After":String(slot.retry)});
     }
-    after(() => runJob(slot.id,choice));
+    after(() => runJob(slot.id,choice,slot.input));
     return pending(slot.id,"reading");
   } catch { return databaseError(); }
 }

@@ -4,12 +4,15 @@ import { loadEvidence } from "../../scripts/sources/storage";
 import { ProviderError } from "../../scripts/recap/messages";
 import { type Diagnostic } from "../../scripts/recap/pipeline";
 import { VerificationError } from "../../scripts/recap/story";
-import { prepare } from "../../scripts/recap/sources";
-import { cacheKey, type Choice } from "./catalog";
+import { prepare, sufficient, type Input } from "../../scripts/recap/sources";
+import {cacheKey,fingerprint,choiceFromKey} from "./recap-key";
+import {maximum} from "../../scripts/recap/budget";
+import {sonnet} from "../../scripts/recap/engine";
+import { type Choice } from "./catalog";
 import { generateRecap } from "./recap-service";
-import { finish, recordCost, reserve, type Failure, type Progress } from "./usage";
+import { finish, holdCost, settleCost, DollarLimitError, reserve, type Failure, type Progress } from "./usage";
 
-export async function runJob(id: string, q: Choice) {
+export async function runJob(id: string, q: Choice, input: Input) {
   const db = database();
   const deadline = Date.now() + 180_000;
   const events: Diagnostic[] = [];
@@ -28,18 +31,19 @@ export async function runJob(id: string, q: Choice) {
     if (!updated.rowCount) throw new Error("Time budget exhausted");
   };
   try {
-    const audit=await loadEvidence(q.slug);
-    failure = "internal";
-    const input = prepare(audit, { ...q, show: q.slug });
     const signal=AbortSignal.timeout(Math.max(1,deadline-Date.now()));
     const document=await generateRecap(q,input,{
       signal,
-      onStage:async next=>{stage=next;await persist();},
-      onRetry:reason=>log({section:"story",reason,retries:1}),
+      reserve:async request=>{
+        const amount=Math.max(maximum(sonnet,request),maximum(request.model,request))/1e9;
+        await transaction(client=>holdCost(client,id,amount));
+        return (actual:number)=>settleCost(db,id,amount,actual);
+      },
+      onStage:async next=>{if(stage!==next){stage=next;await persist();}},
+      onRetry:reason=>log({section:"story",reason,retries:Math.min(2,events.length+1)}),
       record:async call=>{
         usd+=call.usd;
         console.info("recap stage",{id,stage:call.stage,model:call.model,ms:call.ms,usd:call.usd});
-        await recordCost(db,id,usd,"pending");
       },
     });
     failure="database";
@@ -47,10 +51,11 @@ export async function runJob(id: string, q: Choice) {
     console.info("recap complete",{id,stage,usd,retries:retries()});
   } catch (error) {
     if (Date.now()>=deadline) failure="timeout";
-    else if(error instanceof VerificationError) failure="verification";
+    else if(error instanceof DollarLimitError) failure="dollars";
+    else if(error instanceof VerificationError || (error instanceof Error && error.message.startsWith("Invalid episode notes"))) failure="verification";
     else if(error instanceof ProviderError) failure="api";
     else failure="database";
-    const reason=error instanceof VerificationError || error instanceof ProviderError ? error.message : "Job interrupted";
+    const reason=error instanceof Error && (failure==="verification"||failure==="api") ? error.message : "Job interrupted";
     const count = retries();
     events.push({section:stage,retries:0,reason:failure + ": " + reason});
     console.error("recap failed",{id,stage,failure,reason,usd,retries:count});
@@ -66,6 +71,19 @@ export async function runJob(id: string, q: Choice) {
   }
 }
 
-export function admit(q: Choice, visitor: string, ip: string) {
-  return transaction(db => reserve(db,cacheKey(q),visitor,ip));
+export async function evidence(q:Choice){
+  return prepare(await loadEvidence(q.slug),{...q,show:q.slug});
+}
+export async function freshKey(key:string){
+  const q=choiceFromKey(key);
+  if(!q)return false;
+  const input=await evidence(q);
+  return sufficient(input)&&cacheKey(q,fingerprint(input))===key;
+}
+export async function admit(q: Choice, visitor: string, ip: string) {
+  const input=await evidence(q);
+  if(!sufficient(input))return {unavailable:true} as const;
+  const key=cacheKey(q,fingerprint(input));
+  const slot=await transaction(db=>reserve(db,key,visitor,ip));
+  return "id" in slot?{...slot,input}:slot;
 }

@@ -1,7 +1,9 @@
 import { notFound } from "next/navigation";
-import { cacheKey, showPath, sizes, type Recap, type Size } from "@/lib/catalog";
+import {cacheKey,fingerprint} from "@/lib/recap-key";
+import {evidence} from "@/lib/recaps";
+import { showPath, sizes, type Recap, type Size } from "@/lib/catalog";
 import { lookup } from "@/lib/library";
-import { unavailable } from "../../../../../scripts/recap/sources";
+import { unavailable, sufficient } from "../../../../../scripts/recap/sources";
 import { available, episodeAt } from "@/lib/episodes";
 import { cached } from "@/lib/usage";
 import { Back, Poster } from "../../../ui";
@@ -20,11 +22,15 @@ export default async function RecapPage({ params, searchParams }: Props) {
   if (!show || !match || typeof length !== "string" || !Object.hasOwn(sizes, length)) notFound();
   const where = { slug, season: Number(match[1]), episode: Number(match[2]) };
   const choices = (Object.keys(sizes) as Size[]).map(length => ({ ...where, length }));
-  const [ep, ready, copies] = await Promise.all([episodeAt(where), available(where), cached(choices.map(cacheKey))]);
+  const [ep, covered] = await Promise.all([episodeAt(where), available(where)]);
   if (!ep) notFound();
+  const input=covered ? await evidence(choices[0]) : undefined;
+  const ready=input && sufficient(input);
+  const hash=ready ? fingerprint(input) : undefined;
+  const copies=hash ? await cached(choices.map(q=>cacheKey(q,hash))) : undefined;
   const saved: Partial<Record<Size, Recap>> = {};
   for (const choice of choices) {
-    const recap = copies.get(cacheKey(choice));
+    const recap = hash && copies?.get(cacheKey(choice,hash));
     if (recap) saved[choice.length] = recap;
   }
   return <section className="inner read">

@@ -26,7 +26,15 @@ export class Ledger {
   private save() {
     if(!this.path) return;
     writeFileSync(this.path+".tmp",JSON.stringify(this.entries,null,2)+"\n",{flush:true});
-    renameSync(this.path+".tmp",this.path);
+    // On Windows an indexer or a concurrent reader can briefly deny a
+    // rename. Keep the atomic replacement and fail closed on lasting errors.
+    for(let i=0;;i++){
+      try{renameSync(this.path+".tmp",this.path);return;}
+      catch(error){
+        if(process.platform!=="win32"||i>=6||!["EPERM","EBUSY","EACCES"].includes((error as NodeJS.ErrnoException).code??""))throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20*2**i);
+      }
+    }
   }
   get total(){return this.entries.reduce((sum,e)=>sum+e.spent,0);}
   get held(){return this.entries.flatMap(e=>e.holds).reduce((a,b)=>a+b,0);}

@@ -1,6 +1,7 @@
 // Only the six requested cases. Keep crash reservations across restarts.
 import {mkdirSync,writeFileSync,openSync,closeSync,unlinkSync} from "node:fs";
-import {cacheKey,episodeId,sizes,type Choice} from "../../src/lib/catalog";
+import {cacheKey,fingerprint} from "../../src/lib/recap-key";
+import {episodeId,sizes,type Choice} from "../../src/lib/catalog";
 import {closeDatabase,database} from "../../src/lib/database";
 import {generateRecap} from "../../src/lib/recap-service";
 import {BudgetStop,Ledger,maximum} from "../recap/budget";
@@ -26,7 +27,7 @@ async function main(){
     const lines=["# Full-source recap tests","","Spoilers through each listed stop. The totals include notes, rejected drafts, repeat checks and corrections. Elapsed times sum the recorded runs and exclude manual review. Drafts were reused during testing. These figures measure total test spend, not the price of one request.","",
       "Total charged $"+(ledger.total/1e9).toFixed(7)+" with $"+(ledger.held/1e9).toFixed(7)+" outstanding.",""];
     for(const q of cases){
-      const key=cacheKey(q);
+      const key=cacheKey(q,fingerprint(prepare(await loadEvidence(q.slug),{...q,show:q.slug})));
       const attempts=ledger.entries.filter(e=>e.key.endsWith([q.slug,episodeId(q),q.length].join("-"))),row=attempts.at(-1);
       if(!row||row.key!==key)continue;
       const doc=(await db.query("select document from lasttime.recaps where cache_key=$1",[key])).rows[0]?.document as Awaited<ReturnType<typeof generateRecap>>|undefined;
@@ -44,7 +45,7 @@ async function main(){
   }
   if(process.argv.includes("--report-only"))return report();
   for(const q of [...cases].sort((a,b)=>b.season-a.season)){
-    const key=cacheKey(q);
+    const key=cacheKey(q,fingerprint(prepare(await loadEvidence(q.slug),{...q,show:q.slug})));
     if(ledger.entries.some(e=>e.key===key && (e.status!=="failed"||!process.argv.includes("--retry-failed"))))continue;
     if(ledger.held||ledger.total>=5e9)break;
     const input=prepare(await loadEvidence(q.slug),{...q,show:q.slug});

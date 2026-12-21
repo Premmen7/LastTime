@@ -193,7 +193,7 @@ function RecapBody({show, choice, recap}: {show:Show; choice: Choice; recap: Rec
 // Only mounted for an unsaved length after a real page visit or tab click.
 function Reader({choice, onReady}: {choice: Choice; onReady: (recap: Recap) => void}) {
   const [error, setError] = useState("");
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState("");
   const [attempt,setAttempt] = useState(0);
   const [progress,setProgress] = useState("Reading episodes");
   useEffect(()=>{
@@ -223,7 +223,7 @@ function Reader({choice, onReady}: {choice: Choice; onReady: (recap: Recap) => v
           return;
         }
         clearTimeout(deadline);
-        if (json.paused) { setPaused(true); return; }
+        if (json.paused) { setPaused(json.error); return; }
         if (res.status!==200 || !Array.isArray(json.lines)) {
           setError(json.error || "The recap service returned an unexpected response.");
           return;
@@ -249,8 +249,8 @@ function Reader({choice, onReady}: {choice: Choice; onReady: (recap: Recap) => v
     };
   },[choice,attempt,onReady]);
   if (paused) return <div className="empty" role="status">
-    <h2>New recaps are paused for today.</h2>
-    <p>Saved recaps are still available. Try another length or come back after midnight Toronto time.</p>
+    <h2>{paused}</h2>
+    <p>Try a saved length or come back later.</p>
   </div>;
   if (error) return <div className="empty" role="alert"><p>{error}</p>
     <button onClick={()=>{setError("");setProgress("Reading episodes");setAttempt(attempt+1);}}>Try again</button>

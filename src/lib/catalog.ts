@@ -1,6 +1,5 @@
 // TVmaze /shows/{id}. Posters load directly from TVmaze, never through Next's image proxy.
 import { shows, type Show } from "./shows";
-import { compactVersion, recapVersion } from "./recap-version";
 export { shows, type Show };
 export const findShow = (slug: string) => shows.find(show => show.slug === slug);
 export const poster = (show: Show) => "https://static.tvmaze.com/uploads/images/medium_portrait/" + show.image + ".jpg";
@@ -11,8 +10,6 @@ export type Size = keyof typeof sizes;
 export type Selection = { slug: string; season: number; episode: number };
 export type Choice = Selection & { length: Size };
 export const episodeId = (s: Selection) => "S" + s.season + "E" + s.episode;
-export const cacheKey = (q: Choice) => [q.length==="short" ? compactVersion : recapVersion,
-  q.slug, episodeId(q), q.length].join("-");
 export const showPath = (s: Selection) => "/show/" + s.slug + "?season=" + s.season + "&episode=" + s.episode;
 export const recapPath = (s: Selection) => "/show/" + s.slug + "/" + episodeId(s).toLowerCase();
 export type Reminder = { name: string; description: string; first: string };

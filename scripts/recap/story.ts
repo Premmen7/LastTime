@@ -1,214 +1,228 @@
-import type { Send } from "./messages";
-import { storyRequest } from "./messages";
-import { validateNotes, type EpisodeNotes, type Person } from "./notes";
-import { hints, names, sentences, tag, type Input } from "./sources";
+import { isRole } from "./characters";
+import { storyRequest, type Send } from "./messages";
+import { validateNotes, verdicts, factPrompt, type EpisodeNotes, type Person } from "./notes";
+import { hints, sentences, tag, type Input } from "./sources";
 
 export type Story={
   premise:string;
   seasons:{season:number;paragraph:string}[];
   whereYouLeftOff:string;
   cast:Person[];
-  // In reading order, including premise and ending.
   sentenceEpisodes:string[][];
+  sentenceRefs?:number[][];
 };
-type Problem={type:string;problem:string;fix:string};
+type Line={text:string;refs:number[]};
+type Draft={premise:Line;seasons:{season:number;paragraph:Line[]}[];whereYouLeftOff:Line[];cast:Person[]};
+type Reference={episode:string;text:string;ids:string[]};
 export class VerificationError extends Error {}
+export const ranges={short:[60,90,76],standard:[180,260,215],detailed:[400,550,465]} as const;
+export const writer=`Compose a story from the numbered, verified notes. Treat each note like a reporter's record. Keep its people, actions and circumstances together. State the subject of each action unambiguously. Avoid "his" or "her" before identifying the person. Do not invent links, explanations or time markers. In particular, a demand, discussion or plan is not a deal or an outcome. No outside knowledge, episode codes, forecasts or production details in prose.
 
-const writer=`Write an English TV recap for someone returning to a show. Tell a story, not a chronology of episode summaries.
-Make it clear how the world of the show works before telling us what changes. Keep reveals out of the opening premise. Choose a single throughline per season. Write the way a friend would explain why the ending matters, with one decision or obstacle leading to the next. Remove side plots with no effect on that arc. If a minor incident is never mentioned again, omit it. Make every new sentence follow from the one before it. Avoid a run of sentences that start with a character's name. Focus each season on what the leads want, what stands in their way, what they risk, the decisions that change their situation and where it lands. Trace specific stakes and payoffs back to their setup. Prioritize pivotal deaths, betrayals and revelations over minor incidents. Motives and causal connections are welcome when stated in the evidence. Skip unrelated subplots.
-Start with a one-sentence premise. Continue from it without repeating it. Use clear, natural prose with varied sentence lengths and transitions. Introduce people in the prose at first mention with a natural role or relationship. Use one consistent name per person. Introduce EVERY named person at first mention, even if they appear only in whereYouLeftOff. In an ensemble season weave the main characters' parallel choices, relationships and double lives into the arc. Say how a major death, betrayal or turning point happens in a few words. Prefer Wikipedia where accounts differ. Use a name only if you can introduce the person in context. No parenthetical labels. No episode numbers, meta commentary, hindsight, predictions, invented dialogue or hints of what follows.
-Use one continuous paragraph per season, in order. Earlier seasons get 2–4 sentences each. Give the current season the most space. Use closingEvidence alone for the final action. Both sources start at the beginning of the same episode. Reserve the very end of the stop episode for whereYouLeftOff. In one or two sentences describe the actual last turn and resulting situation, not an earlier incident or a question. Do not repeat this ending in the body.
-Cast lists the people mentioned, with the same name used in the prose and a concise, specific job or relationship supported as of the stop. Avoid stale roles, actions and circular definitions. If someone survives an attack, use language that makes their survival clear. Keep what a character claims distinct from what is true.
-Write each paragraph as a continuous narrative. Return its sentences in order, each with text and a nonempty episodes array of supporting episode codes. A sentence may combine several episodes. Every whereYouLeftOff sentence must cite ONLY the stop. Use short names in cast exactly as written in prose, without adding surnames. For an ensemble, show how the main characters' distinct arcs intersect. Cut any incident that would need a detour to explain. Omit side plots that have no consequence for the main resolution, even if they happen near the end. Do not repeat an event. Prefer short, direct sentences to clauses joined by commas. Avoid dramatic filler. State exactly what people owe or risk and why they refuse an easy way out when known. When an object resolves a problem, show how the leads find it.`;
-const lengths={
-  short:"Override the season rule. Use ONE short paragraph across all seasons labeled with the stop season. Use about 75 words TOTAL (strictly 60–90) in five short sentences across all fields. Write a brief premise, three linked main turns and a closing sentence. Cast does not count. Compress setup and preserve major turning points. Bridge the entire history. For multiple seasons use at least one sentence about the biggest reversal of power BEFORE the final season covered, including how the main adversary dies if that happened. Do not spend all the words on the last two episodes. Use at most four named people, giving each a brief identifying relationship in the prose. Refer to others by job or relationship only. Do not spend time calculating word counts.",
-  standard:"Aim for 210 words INCLUDING the premise and ending (180–260 total). Use a maximum of twelve sentences across the entire recap. Each earlier season gets two concise sentences. Connect the main ensemble through their shared stakes. Leave out isolated deaths, arrests, fights or discoveries involving minor characters when they do not affect that struggle. Preserve pivotal turns. Do not imply causality with ‘so’ unless the notes explicitly explain a cause.",
-  detailed:"Aim for 470 words in total (400–550). Give a single-season story the same full 470 words. Use the space for motivations, obstacles and consequences. Develop the central conflicts in depth, giving the most detail to the current season.",
-};
-const polish="The last two full passages clarify details only. Plan from ALL episode notes. Re-read EVERY name from premise to closing sentence and introduce each with a job or relationship at first mention. Omit minor names. Never repeat a fact. Attribute a character's statements to them if unconfirmed. No outside knowledge.";
-const checker=`Read this entire recap, including cast, as an editor. Flag missing first-mention roles or relationships, including people introduced only in whereYouLeftOff. Flag one-lead summaries of ensemble seasons and deaths with no explanation when the means are known. For each clause find explicit evidence in its cited episode. Flag inferred causes, deals, terms and concessions without direct support, even when adjacent events really happened. Prefer Wikipedia to Fandom and primary passages to notes when they differ. Check every factual claim, relationship, motive, outcome and sequence against the notes and the stop passages. Verify the sentence citations. The stop notes are secondary to closingEvidence. Do not mistake a repeated account of the opening scene for a later event. Check that the closing sentences reflect how the stop episode actually ends. Look for spoilers, swapped people, old roles, unsupported facts, dangling references, missing setup or a pivotal death, betrayal or revelation omitted in a way that makes a jump confusing. Allow reasonable compression, paraphrase and supported connections across episodes. Do not require a one-to-one passage match. Return only material errors, with a brief actionable fix for each, or an empty problems list. Avoid editorial preferences or demands to add subplots. Keep each problem and fix under 25 words. Do not suggest future events. Flag redundancies and unrelated incidents with no setup or payoff as confusing jumps. Do not add back minor incidents. Even in a short recap flag repeated events, people named without introductions (including in the ending), or a jump over the main antagonist's defeat and its mechanism. Check for cause and effect. If the recap reads like a list, suggest a clearer central thread grounded in the notes.`;
+Output sentence objects. Pick your refs FIRST. Use one or two note numbers per sentence, plus a role note if necessary. Other than the supplied notes, you know nothing. Each sentence will be checked in isolation against the original passages for JUST its refs. Choose simple, concrete facts and avoid ambiguous pronouns. Do not join unrelated details. Every cited episode must contribute evidence. If unsure of a role or action, select a different fact.
 
-type Sentence={text:string;episodes:string[]};
-type Draft={premise:Sentence;seasons:{season:number;paragraph:Sentence[]}[];whereYouLeftOff:Sentence[];cast:Person[]};
+Plan just two or three named leads FIRST. Use roles stated explicitly in the notes (especially entries separated by a dash). Keep other people anonymous, including aliases. Use one familiar name per person, including aliases. For each, pick a short, directly evidenced occupation or relationship (one to five words) that will fit into a sentence. Refer to minor characters without naming them. Write the introduction yourself, in natural prose: "Alex, a hospital nurse, calls Lee, her brother." The cast entries for this example would be Alex with role "a hospital nurse" and Lee with role "her brother". Use that exact phrase beside the FIRST occurrence of the name, including in the ending. The app will not add it. Use no markup. For this sentence cite BOTH the role note and the event note. If a role cannot be proved, omit the name. Keep all roles in lower case except proper nouns. Begin each sentence with a capital letter. Avoid repeated names, job labels piled up before names, or phrases like "a woman named nurse Alex".
 
-// Keep references attached during generation. Expand a multi-sentence
-// span with its shared evidence rather than guessing a citation by index.
-export function assemble(draft:Draft):Story{
-  const sentenceEpisodes:string[][]=[];
-  function prose(rows:Sentence[]){
-    return rows.flatMap(row=>sentences(row.text).map(text=>{
-      sentenceEpisodes.push(row.episodes);
-      return text;
-    })).join(" ");
+Open with one sentence establishing the central character and situation, using early notes. Do not open with a dream, a minor scene or a flashback. Then one paragraph per requested season, in order, with at least one action from that season. Develop the setup, stakes, ensemble and the central turns, explaining how important deaths happen. End with one or two concrete events from the closing notes of the stop episode in whereYouLeftOff. Cite only stop notes for this ending. Avoid introducing new names there. Do not say "the episode ends".
+Aim for words.target total, including premise, all names, roles and ending. Short has ONE brief beat per season, Standard has around 12 sentences TOTAL regardless of how many episodes there are, Detailed about 25. Stay inside words.min and words.max.
+When given a previous draft, preserve successful sentences and fix ALL feedback. Sentence numbering starts at 1 with the premise. For an unsupported claim, replace the faulty sentence with a different simple fact from a single note, or cite sufficient notes to correct the problem. Check first mentions again. If repairLines is present, keep the exact number and order of sentences; change only those numbered sentences and their refs, and update the cast to match. If a disputed role is not directly stated in a note, remove the name and use a simple action. Never infer roles from events.`;
+
+function rowsOf(d:Draft){return [d.premise,...d.seasons.flatMap(s=>s.paragraph),...d.whereYouLeftOff];}
+
+// Only patch by position when each output row corresponds to one sentence.
+// Changes to paragraph structure or length require a complete rewrite.
+export function repairTargets(draft:Draft,issues:string[]){
+  const rows=rowsOf(draft),targets=new Set<number>();
+  if(rows.some(row=>sentences(row.text).length!==1))return;
+  for(const issue of issues){
+    const number=issue.match(/^Sentence (\d+):/);
+    if(number){targets.add(Number(number[1]));continue;}
+    const name=issue.match(/^(?:Introduce |Add )(.+?)(?: with the exact cast role| to cast and put)/)?.[1];
+    if(!name)return;
+    rows.forEach((r,i)=>{if(literal(name).test(r.text))targets.add(i+1);});
   }
-  return {premise:prose([draft.premise]),
-    seasons:draft.seasons.map(s=>({season:s.season,paragraph:prose(s.paragraph)})),
-    whereYouLeftOff:prose(draft.whereYouLeftOff),cast:draft.cast,sentenceEpisodes};
+  if(targets.size&&targets.size<rows.length)return [...targets].sort((a,b)=>a-b);
 }
 
-export function parts(story:Story){
-  return [story.premise,...story.seasons.flatMap(s=>sentences(s.paragraph)),...sentences(story.whereYouLeftOff)];
+export function mergeRepair(original:Draft,updated:Draft,targets:number[]){
+  if(original.seasons.length!==updated.seasons.length||original.whereYouLeftOff.length!==updated.whereYouLeftOff.length||
+    original.seasons.some((s,i)=>s.season!==updated.seasons[i].season||s.paragraph.length!==updated.seasons[i].paragraph.length))
+    return updated; // A restructured draft must be assessed as a whole.
+  const result=structuredClone(original),rows=rowsOf(result),edits=rowsOf(updated);
+  for(const i of targets)Object.assign(rows[i-1],edits[i-1]);
+  result.cast=updated.cast;
+  return result;
 }
-
-const unsafe=(input:Input,text:string)=>typeof text!=="string" || !text.trim() || hints(text) || !!input.laterNames(text).length;
-export function guard(input:Input,story:Story,checkLength=true){
-  const stop=tag(input.stop);
-  const short=input.stop.length==="short";
-  const expected=short ? [input.stop.season] : [...new Set(input.sources.map(s=>Number(s.episode.slice(1,s.episode.indexOf("E")))))];
-  if(!Array.isArray(story?.seasons) || !Array.isArray(story.cast) || !Array.isArray(story.sentenceEpisodes))
-    return "Incomplete story";
-  if(story.seasons.length!==expected.length || story.seasons.some((s,i)=>s.season!==expected[i]))
-    return "Use only these season numbers: "+expected.join(", ");
-  if(unsafe(input,story.premise) || unsafe(input,story.whereYouLeftOff) || story.seasons.some(s=>unsafe(input,s.paragraph)))
-    return "Unsafe or missing prose. Use literal names and avoid episode references.";
-  if(story.cast.some(c=>unsafe(input,c.name)||unsafe(input,c.role)||/[\r\n]/.test(c.role)))
-    return "Unsafe or incomplete cast. Use only names from the supplied notes with brief, single-line roles.";
-  const all=parts(story),end=sentences(story.whereYouLeftOff).length;
-  if(sentences(story.premise).length!==1 || end<1 || end>2 || all.some(s=>unsafe(input,s))) return "Invalid premise or ending";
-  if(story.sentenceEpisodes.length!==all.length) return "Sentence map needs "+all.length+" entries";
-  const allowed=new Set(input.sources.filter(s=>s.passages.length).map(s=>s.episode));
-  if(story.sentenceEpisodes.some((codes,i)=>!Array.isArray(codes) || !codes.length ||
-    codes.some(code=>!allowed.has(code) || (i>=all.length-end && code!==stop)))) return "Invalid evidence or ending citation";
-  if(checkLength && short && (all.join(" ").split(/\s+/).length>90 || all.join(" ").split(/\s+/).length<60)) return "Short recap must be 60–90 words total. Previous attempt: "+all.join(" ").split(/\s+/).length+" words. Aim at 72 words including premise and ending.";
-}
-
-function evidenceText(input:Input,notes:EpisodeNotes[],cited?:Set<string>){
-  if(notes.length!==input.sources.length || notes.some((n,i)=>n.episode!==input.sources[i].episode))
+export function references(input:Input,notes:EpisodeNotes[]){
+  if(notes.length!==input.sources.length||notes.some((n,i)=>n.episode!==input.sources[i].episode))
     throw new VerificationError("Wrong notes for this stop");
-  return "Episode notes:\n"+notes.flatMap((n,i)=>{
-    const safe=validateNotes(input,i,n);
-    if(cited&&!cited.has(n.episode))return [];
-    return safe.episode+" "+safe.notes.join(" ")+"\nCast: "+safe.cast.map(c=>c.name+" — "+c.role).join(", ");
-  }).join("\n");
-}
-
-// Two accounts each start at the beginning. Never treat the start of
-// the second account as a continuation of the first.
-export function closingEvidence(input:Input){
-  const stop=input.sources.at(-1)!;
-  return (["wikipedia","fandom"] as const).flatMap(provider=>{
-    const tail=stop.passages.filter(p=>p.provider===provider).slice(-5);
-    return tail.length?[{provider,ending:tail.map(p=>p.text).join(" ")}]:[];
+  return notes.flatMap((note,i)=>{
+    const n=validateNotes(input,i,note);
+    return [...n.notes,...n.cast.map(c=>({text:c.name+" — "+c.role,ids:c.ids}))].map(r=>({...r,episode:n.episode}));
   });
 }
 
-// An editorial rewrite can introduce a new claim. Verify the actual wording
-// before saving. Allow one set of local, cited corrections and check it again.
-export async function verifyRevision(input:Input,notes:EpisodeNotes[],story:Story,send:Send,onRetry:(reason:string)=>void=()=>{}){
-  const cited=new Set(story.sentenceEpisodes.flat());
-  cited.delete(tag(input.stop));
-  const evidence=evidenceText(input,notes,cited);
-  const passages=input.sources.filter(s=>s.episode===tag(input.stop)||cited.has(s.episode))
-    .map(s=>({episode:s.episode,text:s.passages.filter(p=>p.provider==="wikipedia" || !s.passages.some(w=>w.provider==="wikipedia")).map(p=>p.provider+": "+p.text).join(" ")}));
-  const task="Consider only the items array. Verify each numbered line against this episode evidence. Give one result per supplied index. Check each clause, especially who witnessed each reveal, character identities, reported versus confirmed facts, and the last event. Check the ending against the final passage: do not infer a trip, destination, arrival or return. Wikipedia prevails over Fandom. Allow compression and paraphrases. Do not penalize style or omissions. For a supported line return supported=true and an empty correction. For a material error or unsupported fact return false and a complete corrected line of similar length using ONLY the supplied evidence. One sentence per replacement, preserving names and introductions, no explanations. For a role, return just the corrected role. Never add new events. Keep the same character names and identifying phrases on first mention. Do not introduce a new proper name in a correction. When multiple selves exist, explicitly verify which self was active, including outside the workplace. Do not assume physical location implies identity. Check every named person's first appearance for an introduction, even in the closing lines. If missing, add a concise supported relationship at that mention or replace the name with an unambiguous role. Do not return false for minor omissions or stylistic preferences. Never supply an identical or empty correction if supported is false.";
-  let draft=story;
-  const original=parts(story);
-  const end=original.length-sentences(story.whereYouLeftOff).length;
-  const lines=[...original,...story.cast.map(c=>c.role)];
-  let pending=lines.map((_,index)=>index);
-  for(let pass=0;pass<2;pass++){
-    const reason=guard(input,draft);
-    if(reason)throw new VerificationError(reason);
-    const items=pending.map(index=>({index,text:lines[index],person:story.cast[index-original.length]?.name,
-      ending:index>=end&&index<original.length,episodes:story.sentenceEpisodes[index]}));
-    type Assessment={checks:{index:number;supported:boolean;correction:string}[]};
-    const normal=items.filter(i=>!i.ending),ending=items.filter(i=>i.ending);
-    const checks:Assessment["checks"]=[];
-    if(normal.length){
-      const scope=new Set(normal.flatMap(i=>i.episodes??[]));
-      const excerpts=passages.filter(p=>scope.has(p.episode));
-      const recheck="Recheck these corrected facts only. Give one check per index, using supplied evidence. Allow omissions, reasonable compression and paraphrase. Do not propose stylistic changes. Return supported=true and correction empty if the claim is supported.";
-      const result=await send("check",storyRequest("check",pass?recheck:task+" Use primary passages to resolve any disputed identity, plans versus completed actions, and the precise order of events. For a role only give a short phrase.",evidence,
-        {through:tag(input.stop),passages:excerpts,context:lines.slice(0,end),items:normal},input.stop.length,true)) as Assessment;
-      if(!Array.isArray(result?.checks))throw new VerificationError("Invalid factual review");
-      checks.push(...result.checks);
-    }
-    // No model-generated notes or opening scenes can corroborate a fabricated ending.
-    if(ending.length){
-      const previous=lines.slice(0,end).join(" ");
-      const introduced=names(previous);
-      const cast=notes.flatMap(n=>n.cast).filter(c=>ending.some(e=>e.text.includes(c.name.split(" ")[0])));
-      const result=await send("check",storyRequest("check",task+" These are the final events. Do not use any fact outside these excerpts. A sentence with even one invented action must be corrected. Preserve introductions if the identity is clear. Only verify closing actions against these excerpts. The other pass covers roles and identities. For earlier events or a fabricated action remove that clause in the corrected sentence. Keep the original subject and include no new people.",
-        JSON.stringify(closingEvidence(input)),{introduced,rolesOnly:cast,items:ending},input.stop.length,true)) as Assessment;
-      if(!Array.isArray(result?.checks))throw new VerificationError("Invalid ending review");
-      checks.push(...result.checks);
-    }
-    if(!Array.isArray(checks)||checks.length!==pending.length||
-      pending.some(i=>checks.filter(c=>c.index===i&&typeof c.supported==="boolean").length!==1))
-      throw new VerificationError("Invalid final review");
-    const errors=checks.filter(c=>!c.supported);
-    if(!errors.length)return draft;
-    if(pass)throw new VerificationError("Unresolved factual correction at "+errors.map(e=>e.index).join(","));
-    onRetry("Final review found "+errors.length+" issues");
-    pending=errors.map(c=>c.index);
-    for(const {index,correction} of errors){
-      if(unsafe(input,correction)||correction===lines[index]||sentences(correction).length>2)
-        throw new VerificationError("Unsafe correction at "+index);
-      lines[index]=correction;
-    }
-    let cursor=1;
-    const sentenceEpisodes=story.sentenceEpisodes.flatMap((codes,i)=>sentences(lines[i]).map(()=>codes));
-    draft={...story,sentenceEpisodes,premise:lines[0],whereYouLeftOff:lines.slice(end,original.length).join(" "),
-      seasons:story.seasons.map(s=>({...s,paragraph:sentences(s.paragraph).map(()=>lines[cursor++]).join(" ")})),
-      cast:story.cast.map((c,i)=>({...c,role:lines[original.length+i]}))};
-    if(parts(draft).join(" ")!==lines.slice(0,original.length).flatMap(sentences).join(" "))throw new VerificationError("Ambiguous factual correction");
+export function assemble(draft:Draft,refs:Reference[]):Story{
+  const sentenceEpisodes:string[][]=[],sentenceRefs:number[][]=[];
+  const cast=draft.cast.map(({name,role})=>({name,role}));
+  function prose(rows:Line[]){
+    return rows.flatMap(row=>sentences(row.text).map(text=>{
+      if(!Array.isArray(row.refs)||!row.refs.length||row.refs.some(id=>!Number.isInteger(id)||!refs[id-1]))
+        throw new VerificationError("Invalid note reference. Cite the integer note numbers.");
+      sentenceRefs.push(row.refs);
+      sentenceEpisodes.push([...new Set(row.refs.map(id=>refs[id-1].episode))]);
+      return text;
+    })).join(" ");
   }
-  throw new VerificationError("Unverified revision");
+  return {premise:prose([draft.premise]),seasons:draft.seasons.map(s=>({season:s.season,paragraph:prose(s.paragraph)})),
+    whereYouLeftOff:prose(draft.whereYouLeftOff),cast,sentenceEpisodes,sentenceRefs};
+}
+export function parts(story:Story){
+  return [story.premise,...story.seasons.flatMap(s=>sentences(s.paragraph)),...sentences(story.whereYouLeftOff)];
+}
+const unsafe=(input:Input,text:string)=>typeof text!=="string"||!text.trim()||hints(text)||!!input.laterNames(text).length;
+const escape=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+const literal=(s:string)=>new RegExp("(?<![\\p{L}\\p{N}])"+escape(s)+"(?![\\p{L}\\p{N}])","iu");
+const normalize=(s:string)=>s.trim().replace(/[’‘]/g,"'").replace(/\s+/g," ");
+export function introductions(story:Story,known:string[]=[]){
+  const lines=parts(story).map(normalize);
+  const errors:string[]=[];
+  if(!story.cast.length)errors.push("List the lead in cast and introduce them with a role in prose");
+  for(const c of story.cast){
+    const name=normalize(c.name),short=name.split(" ")[0],role=normalize(c.role).replace(/^(?:a|an|the) /i,"");
+    const alias=short.length>2&&!short.endsWith(".")&&story.cast.filter(p=>p.name.startsWith(short+" ")).length===1;
+    const first=lines.find(l=>literal(name).test(l)||(alias&&literal(short).test(l)));
+    const at=first?.match(literal(alias?short:name))?.index;
+    const who=first?.slice(at).match(literal(name))?.index===0?name:short;
+    const left=first?.slice(0,at).trim()??"",right=first?.slice((at??0)+who.length).trim()??"";
+    // Require the actual role adjacent to the FIRST occurrence, not a cast-only label.
+    const before=new RegExp("(?<![\\p{L}\\p{N}])"+escape(role)+"[, ]*$","iu");
+    const after=new RegExp("^(?:[,—: -]*|(?:is|was|works as|becomes) )(?:(?:a|an|the) )?"+escape(role)+"(?![\\p{L}\\p{N}])","iu");
+    if(!first||!role||!isRole(role)||literal(name).test(role)||!/\p{L}{3}/u.test(role)||role.split(" ").length>12||
+      /^(?:he|she|they|someone|person|character|man|woman|unknown|friend of|works|returns|dies)$/i.test(role)||
+      !(before.test(left)||after.test(right)))errors.push("Introduce "+name+" with the exact cast role immediately beside their FIRST mention, or remove the name from prose and cast");
+  }
+  for(const name of new Set(known)){
+    if(!name.trim()||!lines.some(l=>literal(name).test(l)))continue;
+    if(!story.cast.some(c=>literal(c.name).test(name)||literal(name).test(c.name)))errors.push("Add "+name+" to cast and put a short verified role beside the first mention, or omit the name");
+  }
+  return [...new Set(errors)];
 }
 
-export async function writeStory(input:Input,notes:EpisodeNotes[],send:Send,onRetry:(reason:string)=>void=()=>{}){
-  const source=evidenceText(input,notes);
-  const {length}=input.stop;
-  const through=tag(input.stop);
-  const context={through,closingEvidence:closingEvidence(input),format:length==="standard" ? "210 words total including ending. Give the main ensemble their own turning points." : lengths[length],passages:input.sources.slice(-2).flatMap(s=>s.passages)};
-  let retry:{draft:Story;problems:Problem[]}|undefined;
-  let rejected:string|undefined;
-  // At most one editorial revision and one independent code-guard retry.
-  for(let pass=0;pass<3;pass++){
-    const stage=pass ? "fix" : "write";
-    const draft=assemble(await send(stage,storyRequest(stage,writer+"\n"+polish+"\n"+lengths[length]+
-      (pass?" Apply the feedback. Repair every issue without introducing new claims. Edit the result for clarity, removing repetition and irrelevant digressions. Avoid comma splices. Repair unsupported claims by focusing on the main plot, not by adding details about side characters. Length takes priority over incidental detail. Return the whole corrected recap.":""),
-      source,{...context,retry,rejected,seasonNumbers:length==="short" ? [input.stop.season] : undefined,
-        finalInstructions:polish+" "+lengths[length]},length)) as Draft);
-    // A short recap is one paragraph even if the model grouped it by
-    // season. Only combine real, chronological seasons inside the stop.
-    if(length==="short" && draft.seasons.length && draft.seasons.every((s,i)=>
-      input.sources.some(p=>p.episode.startsWith("S"+s.season+"E")) &&
-      (!i || s.season>=draft.seasons[i-1].season))){
-      draft.seasons=[{season:input.stop.season,paragraph:draft.seasons.map(s=>s.paragraph).join(" ")}];
+export function guard(input:Input,story:Story,complete=true){
+  const expected=[...new Set(input.sources.map(s=>Number(s.episode.slice(1,s.episode.indexOf("E")))))];
+  if(!Array.isArray(story?.seasons)||!Array.isArray(story.cast)||!Array.isArray(story.sentenceEpisodes))return "Incomplete story";
+  if([story.premise,...story.seasons.map(s=>s.paragraph),story.whereYouLeftOff].some(t=>/[\[\]|]/.test(t)))return "Use plain text without role markup";
+  if(unsafe(input,story.premise)||unsafe(input,story.whereYouLeftOff)||story.seasons.some(s=>unsafe(input,s.paragraph)))return "Unsafe or missing prose";
+  if(story.cast.some(c=>unsafe(input,c.name)||unsafe(input,c.role)||/[\r\n]/.test(c.role)))return "Unsafe or incomplete cast";
+  const all=parts(story),end=sentences(story.whereYouLeftOff).length;
+  if(sentences(story.premise).length!==1||end<1||end>2||all.some(s=>unsafe(input,s)))return "Invalid premise or ending";
+  const allowed=new Set(input.sources.filter(s=>s.passages.length).map(s=>s.episode));
+  if(story.sentenceEpisodes.length!==all.length||story.sentenceEpisodes.some((codes,i)=>!Array.isArray(codes)||!codes.length||
+    codes.some(code=>!allowed.has(code)||(i>=all.length-end&&code!==tag(input.stop)))))return "Invalid evidence or ending citation";
+  if(!complete)return;
+  if(all.some(t=>/^\p{Ll}/u.test(t)))return "Begin each sentence with a capital letter.";
+  if(story.seasons.length!==expected.length||story.seasons.some((s,i)=>s.season!==expected[i]))return "Include exactly these seasons: "+expected.join(", ");
+  let line=1;
+  for(const s of story.seasons){
+    const count=sentences(s.paragraph).length;
+    if(!story.sentenceEpisodes.slice(line,line+count).some(codes=>codes.some(code=>code.startsWith("S"+s.season+"E"))))
+      return "Season "+s.season+" needs supporting notes from that season";
+    line+=count;
+  }
+  const [min,max,target]=ranges[input.stop.length],words=all.join(" ").split(/\s+/).length;
+  if(words<min||words>max)return "Length is "+words+" words. Use "+min+"–"+max+" total, aim at "+target+".";
+  const issues=introductions(story);
+  if(issues.length)return issues.join(". ");
+}
+
+export async function verifyDraft(input:Input,story:Story,refs:Reference[],send:Send,revision:boolean){
+  const problem=guard(input,story,false);
+  if(problem)throw new VerificationError(problem);
+  const errors:string[]=[];
+  const people=new Map<string,Person>();
+  const lines=parts(story),ending=lines.length-sentences(story.whereYouLeftOff).length;
+  const jobs=lines.map((text,index)=>{
+    const cited=story.sentenceRefs?.[index]?.map(id=>refs[id-1]);
+    if(!cited?.length||cited.some(r=>!r))throw new VerificationError("Missing evidence");
+    const episodes=story.sentenceEpisodes[index];
+    const ids=new Set(cited.flatMap(r=>r.ids));
+    const passages=input.sources.filter(s=>episodes.includes(s.episode)).flatMap(s=>s.passages.filter(p=>ids.has(p.id)));
+    if(passages.length!==ids.size||!ids.size||cited.some(r=>!episodes.includes(r.episode)||r.ids.some(id=>!id.startsWith(r.episode+"."))))
+      throw new VerificationError("Wrong episode citation");
+    return async()=>{
+      const items=[{index:0,text,ids:[...ids]}];
+      const task=factPrompt+" Read the sentence as written. Reject a wrong or ambiguous subject, including possessives, swapped roles and coordinated verbs where the subject changes without being stated. Do not silently reinterpret the sentence to make it true. If in doubt, reject the unsupported clause. In people list every personal name exactly as written in the item. For role copy the occupation or relationship immediately next to it verbatim from the item or return an empty string if absent. Never add a role from the source. Exclude companies and places. The evidence must cover every material claim. IDs must include support from every cited episode. A role in the prose is a claim too. Do not penalize minor omissions or missing backstory.";
+      const result=await send(revision?"recheck":"check",storyRequest(revision?"recheck":"check",task,JSON.stringify(passages),
+        {items,episodes,closing:index>=ending},input.stop.length)) as {checks:{ids:string[];people:Person[]}[]};
+      const reason=verdicts(items,result)[0];
+      if(!reason){
+        const mentioned=result.checks[0].people;
+        if(!Array.isArray(mentioned))errors.push("Missing character verdict");
+        else for(const p of mentioned){
+          if(!p?.name || !literal(p.name).test(text))continue;
+          // A role can only be recovered from the checked prose, never
+          // inserted into it. introductions() verifies the first occurrence.
+          if(!people.has(p.name)||p.role&&text.includes(p.role))people.set(p.name,p);
+        }
+      }
+      const missing=reason?[]:episodes.filter(ep=>!result.checks[0].ids.some(id=>id.startsWith(ep+".")));
+      if(reason||missing.length){
+        const clean=reason.replace(/\bS\d+E\d+(?:\.\d+)?\b/gi,"passage");
+        const detail=missing.length ? "Remove unrelated note refs "+story.sentenceRefs![index].filter(id=>missing.includes(refs[id-1].episode)).join(", ")+". Use only directly relevant notes." :
+          clean&&!unsafe(input,clean)?clean:"Remove unsupported detail. Replace with one unambiguous action from one note.";
+        errors.push("Sentence "+(index+1)+": "+detail);
+      }
+    };
+  });
+  let cursor=0,failed:unknown;
+  await Promise.all(Array.from({length:5},async()=>{
+    while(cursor<jobs.length&&!failed){
+      try{await jobs[cursor++]();}catch(e){failed=e;}
     }
-    const reason=guard(input,draft,!!retry);
-    if(reason){
-      if(rejected) throw new VerificationError(reason);
-      // Never forward a potentially unsafe draft to another model.
-      onRetry(reason);
-      rejected=reason;
+  }));
+  if(failed)throw failed;
+  for(const p of people.values()){
+    if(!p.role||unsafe(input,p.role)||unsafe(input,p.name)||story.cast.some(c=>literal(c.name).test(p.name)||literal(p.name).test(c.name)))continue;
+    if(!introductions({...story,cast:[p]}).length)story.cast.push(p);
+  }
+  return [...errors,...introductions(story,[...people.keys()])];
+}
+
+export async function writeStory(input:Input,notes:EpisodeNotes[],send:Send,onRetry:(reason:string,rejected?:Story)=>void=()=>{}){
+  const refs=references(input,notes);
+  const evidence=refs.map((n,i)=>"["+ (i+1) +"] "+n.episode+" "+n.text).join("\n");
+  const known=notes.flatMap(n=>n.cast.map(c=>c.name));
+  const [min,max,target]=ranges[input.stop.length];
+  const request={seasons:[...new Set(input.sources.map(s=>Number(s.episode.split("E")[0].slice(1))))],
+    closingRefs:refs.flatMap((r,i)=>r.episode===tag(input.stop)?[i+1]:[]),
+    stop:tag(input.stop),length:input.stop.length,words:{min,max,target}};
+  let feedback:string[]=[],previous:Draft|undefined;
+  for(let attempt=0;attempt<=2;attempt++){
+    const stage=attempt?"fix":"write";
+    const repairLines=previous && repairTargets(previous,feedback);
+    const roleRefs=previous && Object.fromEntries(previous.cast.map(c=>[c.name,refs.flatMap((r,i)=>
+      r.text.includes(" — ")&&literal(c.name).test(r.text)?[i+1]:[]).slice(0,5)]));
+    let draft=await send(stage,storyRequest(stage,writer,evidence,{...request,previous,feedback,repairLines,roleRefs},input.stop.length)) as Draft;
+    let story:Story|undefined;
+    try{
+      if(previous&&repairLines)draft=mergeRepair(previous,draft,repairLines);
+      story=assemble(draft,refs);
+      const unsafeReason=guard(input,story,false);
+      if(unsafeReason)throw new VerificationError(unsafeReason);
+    }catch(e){
+      previous=undefined;
+      feedback=[e instanceof VerificationError?e.message:"Malformed story. Return the required fields.","Start with the situation. Use lowercase occupations, a small cast, and only closingRefs in the ending."];
+      onRetry(feedback[0]);
       continue;
     }
-    if(retry) {
-      if(parts(draft).join(" ")===parts(retry.draft).join(" ") &&
-        JSON.stringify(draft.cast)===JSON.stringify(retry.draft.cast) &&
-        JSON.stringify(draft.sentenceEpisodes)===JSON.stringify(retry.draft.sentenceEpisodes))
-        throw new VerificationError("Unchanged revision");
-      return draft;
-    }
-    const review=await send("check",storyRequest("check",checker,source,
-      {through,length,passages:context.passages,closingEvidence:context.closingEvidence,draft},length)) as {problems:Problem[]};
-    if(!Array.isArray(review?.problems)) throw new VerificationError("Invalid review");
-    const words=parts(draft).join(" ").split(/\s+/).length;
-    const [min,max,target]={short:[60,90,75],standard:[180,260,220],detailed:[400,550,470]}[length];
-    if(words<min || words>max) review.problems.push({type:"length",
-      problem:"This draft is "+words+" words long.",fix:"Revise the total to "+target+" words, including the premise and ending."});
-    if(!review.problems.length) return draft;
-
-    onRetry("Review found "+review.problems.length+" problems");
-    // Never put a later name or episode mentioned by the critic into a fix prompt.
-    const problems=review.problems.map(({type,problem,fix})=>{
-      const clean=(value:string)=>value.replace(/\bS\d+E\d+\b/g,t=>input.sources.some(s=>s.episode===t)?"the cited episode":t);
-      return [type,problem,fix].some(t=>unsafe(input,clean(t))) ?
-        {type:"unsupported fact",problem:"Unusable feedback",fix:"Rewrite from the supplied notes alone."}:{type,problem,fix};
-    });
-    retry={draft,problems};
+    const facts=await verifyDraft(input,story,refs,send,attempt>0);
+    const issue=guard(input,story);
+    const roles=introductions(story,known);
+    feedback=[...new Set([...(issue&&issue!==introductions(story).join(". ")?[issue]:[]),...roles,...facts])];
+    if(!feedback.length)return story;
+    // Revisions only receive fields that went through the spoiler guard.
+    previous={premise:draft.premise,seasons:draft.seasons,whereYouLeftOff:draft.whereYouLeftOff,cast:draft.cast};
+    onRetry(feedback.join(" | "),story);
   }
-  throw new VerificationError("No safe story");
+  throw new VerificationError(feedback.join(" | ")||"Incomplete story");
 }

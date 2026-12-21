@@ -1,7 +1,9 @@
 import { searchShows } from "../../src/lib/search";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { shows, cacheKey, poster } from "../../src/lib/catalog";
+import {cacheKey} from "../../src/lib/recap-key";
+import {ceiling} from "../../src/lib/usage";
+import { shows, poster } from "../../src/lib/catalog";
 import { unlockedTitles } from "../../src/lib/episode-options";
 import { sameOrigin, visitorIp } from "../../src/lib/request";
 import { loadShow, prepare, showFile } from "../recap/sources";
@@ -51,7 +53,7 @@ test("20 separate audited shows qualify and only eligible words reach the genera
     const input = prepare(audit, {show: show.slug, season: last.season, episode: last.episode!, length: "short"});
     assert.equal(input.sources.length, numbered.length);
     assert.ok(input.sources.every(s => s.passages.length > 0 && s.url && s.license.url), show.name);
-    assert.ok(cacheKey({slug:show.slug,season:1,episode:1,length:"short"}).endsWith("-S1E1-short"));
+    assert.ok(cacheKey({slug:show.slug,season:1,episode:1,length:"short"},"a".repeat(64)).endsWith("-S1E1-short"));
   }
 });
 
@@ -63,4 +65,10 @@ test("starter catalogue handles accents, punctuation, typos and close suggestion
   assert.equal(miss.matches.length,0);
   assert.equal(miss.suggestions[0].slug,"breaking-bad");
   assert.equal(searchShows(shows,"").matches.length,20);
+});
+test("dollar limits default safely, support zero and fail closed on invalid configuration",()=>{
+  assert.equal(ceiling(undefined,1.50),1.50);
+  assert.equal(ceiling("",40),40);
+  for(const value of ["0","-2","no","NaN","Infinity"])assert.equal(ceiling(value,40),0);
+  assert.equal(ceiling("0.035",40),0.035);
 });

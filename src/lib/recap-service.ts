@@ -1,14 +1,18 @@
 import { type Choice, type Recap } from "./catalog";
+import { fingerprint } from "./recap-key";
 import { compactVersion, recapVersion } from "./recap-version";
 import { annotate, type Character } from "../../scripts/recap/characters";
 import { episodeNotes } from "../../scripts/recap/notes";
 import { provider, type Charge, type Request } from "../../scripts/recap/messages";
-import { guard, parts, VerificationError, verifyRevision, writeStory, type Story } from "../../scripts/recap/story";
+import { guard, parts, VerificationError, writeStory, type Story } from "../../scripts/recap/story";
 import { sufficient, unavailable, sentences, type Input } from "../../scripts/recap/sources";
 
 export function presentStory(input:Input,story:Story):Recap {
   const reason=guard(input,story);
   if(reason) throw new VerificationError(reason);
+  return renderStory(input,story);
+}
+export function renderStory(input:Input,story:Story):Recap {
   const characters:Character[]=story.cast.flatMap(({name,role})=>{
     const tokens=name.trim().split(/\s+/);
     const aliases=tokens.length>1 && tokens[0].length>2 && !tokens[0].endsWith(".") &&
@@ -30,9 +34,9 @@ export function presentStory(input:Input,story:Story):Recap {
 type Options={
   signal:AbortSignal;
   onStage?:(stage:"writing"|"checking")=>Promise<void>;
-  onRetry?:(reason:string)=>void;
+  onRetry?:(reason:string,rejected?:Story)=>void;
   record?:(charge:Charge)=>Promise<void>;
-  reserve?:(request:Request)=>(usd:number)=>void;
+  reserve?:(request:Request)=>((usd:number)=>void)|Promise<(usd:number)=>Promise<void>>;
 };
 export async function generateRecap(q:Choice,input:Input,options:Options){
   if(q.season!==input.stop.season || q.episode!==input.stop.episode || q.length!==input.stop.length)
@@ -46,13 +50,11 @@ export async function generateRecap(q:Choice,input:Input,options:Options){
   }});
   const notes=await episodeNotes(q.slug,input,send,options.signal);
   const ready=Date.now();
-  const draft=await writeStory(input,notes,async(stage,request)=>{
-    await options.onStage?.(stage==="check"?"checking":"writing");
+  const story=await writeStory(input,notes,async(stage,request)=>{
+    await options.onStage?.(stage==="check"||stage==="recheck"?"checking":"writing");
     return send(stage,request);
   },options.onRetry);
-  await options.onStage?.("checking");
-  const story=await verifyRevision(input,notes,draft,send,options.onRetry);
   const recap=presentStory(input,story);
-  return {...q,version:q.length==="short" ? compactVersion : recapVersion,created:new Date().toISOString(),
+  return {...q,fingerprint:fingerprint(input),version:q.length==="short" ? compactVersion : recapVersion,created:new Date().toISOString(),
     calls,usd:calls.reduce((n,c)=>n+c.usd,0),ms:Date.now()-start,notesMs:ready-start,story,recap};
 }

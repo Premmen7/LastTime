@@ -4,8 +4,9 @@ import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { database } from "../../src/lib/database";
-import { cached, dailyLimit, digest, finish, recordCost, reportProblem, reserve, status, todayUsage } from "../../src/lib/usage";
-import { cacheKey, shows } from "../../src/lib/catalog";
+import { cached, holdCost, settleCost, dailyLimit, digest, finish, recordCost, reportProblem, reserve, status, todayUsage } from "../../src/lib/usage";
+import {cacheKey,fingerprint} from "../../src/lib/recap-key";
+import { shows } from "../../src/lib/catalog";
 import { loadEvidence } from "../sources/storage";
 import { savePremade } from "../recap/premade-cache";
 import { episodeNotes } from "../recap/notes";
@@ -48,9 +49,10 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     const stop={show:"Wednesday",season:1,episode:1,length:"short" as const};
     const signal=AbortSignal.timeout(15000);
     let noteCalls=0;
-    const fake=async()=>{
+    const fake=async(stage:string)=>{
+      if(stage==="notecheck")return {checks:[0,1,2,3].map(index=>({index,supported:true,ids:["1"]}))};
       noteCalls++;
-      return {notes:["A student arrives.","A student studies.","A student sleeps.","A student leaves."],cast:[]};
+      return {notes:["A student arrives.","A student studies.","A student sleeps.","A student leaves."].map(text=>({text,ids:[1]})),cast:[]};
     };
     const first=await episodeNotes("wednesday",prepare(data,stop),fake,signal,db);
     const later=await episodeNotes("wednesday",prepare(data,{...stop,episode:2,length:"standard"}),fake,signal,db);
@@ -59,12 +61,12 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     const again=await episodeNotes("wednesday",prepare(data,stop),fake,signal,db);
     assert.deepEqual(again,first);
     assert.equal(noteCalls,2);
-    const key = cacheKey({slug:"wednesday",season:1,episode:1,length:"short"}), ip = "192.0.2.10";
-    const premade={slug:"wednesday",season:1,episode:8,length:"standard" as const,
+    const key = cacheKey({slug:"wednesday",season:1,episode:1,length:"short"},fingerprint(prepare(data,stop))), ip = "192.0.2.10";
+    const premade={fingerprint:digest("saved"),slug:"wednesday",season:1,episode:8,length:"standard" as const,
       recap:{lines:[{tag:"S1E8",text:"Verified."}],credits:[]}};
     assert.ok(await savePremade(db,premade));
     assert.ok(!await savePremade(db,{...premade,recap:{lines:[],credits:[]}}));
-    assert.deepEqual(await reserve(db,cacheKey(premade),"visitor",ip),{hit:premade.recap});
+    assert.deepEqual(await reserve(db,cacheKey(premade,premade.fingerprint),"visitor",ip),{hit:premade.recap});
     assert.equal((await todayUsage(db)).completed,0);
     assert.equal((await todayUsage(db)).usd,0);
     assert.equal((await db.query("select count(*)::int n from lasttime.reservations")).rows[0].n,0);
@@ -99,8 +101,19 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     assert.match(reads[0],/^select .* from lasttime\.recaps /i);
     assert.equal(await reportProblem(key, "mistake", "test", db), true);
     assert.equal(await reportProblem("not-saved", "mistake", "test", db), false);
+    assert.equal(await status(slot.id,db,async()=>false),undefined);
     const unused = await reserve(db, "unused", "two", ip);
     assert.ok("id" in unused);
+    const oldDaily=process.env.LASTTIME_DAILY_USD;
+    process.env.LASTTIME_DAILY_USD="0.033";
+    try {
+      await holdCost(db,unused.id,0.010);
+      await assert.rejects(holdCost(db,unused.id,0.001),{name:"Error"});
+      assert.equal((await todayUsage(db)).usd,0.033);
+      await settleCost(db,unused.id,0.010,0);
+    }finally{
+      if(oldDaily===undefined)delete process.env.LASTTIME_DAILY_USD;else process.env.LASTTIME_DAILY_USD=oldDaily;
+    }
     await finish(db, unused.id, 0);
     const paid = await reserve(db, "paid", "two", ip);
     assert.ok("id" in paid);
@@ -108,7 +121,8 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     assert.deepEqual(await status(paid.id,db),{failure:"internal"});
     const killed = await reserve(db,"killed","two",ip);
     assert.ok("id" in killed);
-    await recordCost(db,killed.id,0.004,"pending");
+    await holdCost(db,killed.id,0.01);
+    await settleCost(db,killed.id,0.01,0.004);
     await db.query("update lasttime.reservations set lease_until=now()-interval '1 second' where id=$1",[killed.id]);
     assert.deepEqual(await status(killed.id,db),{failure:"timeout"});
     await finish(db,killed.id,0.004,{recap});
@@ -117,10 +131,21 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     const usage = await todayUsage(db);
     assert.equal(usage.completed, 1);
     assert.equal(usage.usd, 0.030);
+    for(const keyName of ["LASTTIME_DAILY_USD","LASTTIME_MONTHLY_USD"]){
+      const original=process.env[keyName];
+      process.env[keyName]="0.03";
+      try{
+        assert.deepEqual(await reserve(db,"blocked","fresh",ip),{limit:"dollars"});
+        assert.deepEqual(await reserve(db,key,"fresh",ip),{hit:recap});
+        await assert.rejects(holdCost(db,slot.id,0.01));
+      }finally{
+        if(original===undefined)delete process.env[keyName];else process.env[keyName]=original;
+      }
+    }
     await db.query(`insert into lasttime.reservations(id,visitor,ip)
-      select 'ip'||n,'v'||n,$1 from generate_series(1,8) n`,[digest(ip)]);
+      select 'ip'||n,'v'||n,$1 from generate_series(1,5) n`,[digest(ip)]);
     await db.query(`insert into lasttime.reservations(id,visitor,ip)
-      select 'v2'||n,$1,'ip2'||n from generate_series(1,9) n`,[digest("two")]);
+      select 'v2'||n,$1,'ip2'||n from generate_series(1,6) n`,[digest("two")]);
     assert.ok("id" in await reserve(db,"killed","two",ip));
     assert.deepEqual(await reserve(db,"next","two","192.0.2.12"),{limit:"hourly",retry:3600});
     assert.deepEqual(await reserve(db, "ip", "fresh", "::ffff:"+ip), {limit:"hourly",retry:3600});

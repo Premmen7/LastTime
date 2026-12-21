@@ -1,7 +1,8 @@
 // npx tsx scripts/recap/benchmark.ts --save [case numbers]
 import { appendFileSync, mkdirSync } from "node:fs";
 import { loadEvidence } from "../sources/storage";
-import { cacheKey, type Choice } from "../../src/lib/catalog";
+import {cacheKey,fingerprint} from "../../src/lib/recap-key";
+import { type Choice } from "../../src/lib/catalog";
 import { closeDatabase, database } from "../../src/lib/database";
 import { generateRecap } from "../../src/lib/recap-service";
 import { ProviderError, type Charge } from "./messages";
@@ -26,8 +27,8 @@ async function main(){
   const db=database();
 
   await pool(selected,3,async q=>{
-    const key=cacheKey(q);
-    const audit=await loadEvidence(q.slug);
+    const input=prepare(await loadEvidence(q.slug),{...q,show:q.slug});
+    const key=cacheKey(q,fingerprint(input));
     if(save && (await db.query("select 1 from lasttime.recaps where cache_key=$1",[key])).rowCount){
       console.log(key,"cached");return;
     }
@@ -35,7 +36,7 @@ async function main(){
     const calls:Charge[]=[];
     const events:string[]=[];
     try {
-      const doc=await generateRecap(q,prepare(audit,{...q,show:q.slug}),{
+      const doc=await generateRecap(q,input,{
         signal:AbortSignal.timeout(180000),record:async call=>{calls.push(call);},onRetry:r=>events.push(r),
       });
       if(save) await savePremade(db,doc);
