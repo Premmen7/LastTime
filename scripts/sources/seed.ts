@@ -19,14 +19,14 @@ function summary(f:Found):Row{
 async function coverage(){
   const {rows}=await database().query<Omit<Found,"issues">&{issues:string[]}>(
     "select slug,kind,name,episodes,coverage,issues from lasttime.show_sources where ready order by kind desc,name");
-  const list=rows.map(r=>summary(r)),visible=list.filter(r=>r.coverage>=MIN_SHARE);
+  const list=rows.map(r=>summary(r)),shown=(r:Row)=>r.coverage>=MIN_SHARE&&r.usable>0,visible=list.filter(shown);
   const sum=(key:"total"|"usable")=>visible.reduce((n,r)=>n+r[key],0);
   const lines=["# Episode source coverage","",
     visible.filter(r=>r.kind==="show").length+" shows and "+visible.filter(r=>r.kind==="film").length+" film series are visible. "+
       (list.length-visible.length)+" are hidden. "+sum("usable")+" of "+sum("total")+" visible episodes and films can be chosen.","",
-    "A title is visible when at least "+MIN_SHARE*100+"% of its aired episodes have "+MIN_PLOT_WORDS+" filtered words. A stop also needs every earlier episode to pass.","",
+    "A title is visible when at least "+MIN_SHARE*100+"% of its aired episodes have "+MIN_PLOT_WORDS+" filtered words, including the first. A stop also needs every earlier episode to pass.","",
     "| Title | Kind | Episodes | Pass | Can be chosen | Library | Issues |","|---|---|---:|---:|---:|---|---:|",
-    ...list.map(r=>"| "+[r.name.replaceAll("|","/"),r.kind,r.total,r.passing,r.usable,r.coverage<MIN_SHARE?"Hidden":"Visible",r.issues.length].join(" | ")+" |")];
+    ...list.map(r=>"| "+[r.name.replaceAll("|","/"),r.kind,r.total,r.passing,r.usable,shown(r)?"Visible":"Hidden",r.issues.length].join(" | ")+" |")];
   writeFileSync("data/audit/COVERAGE.md",lines.join("\n")+"\n");
 }
 async function main(){
@@ -48,7 +48,7 @@ async function main(){
         const found=typeof item==="number"?await collect(item):await collectSeries(item);
         if(!check)await saveSources(found);
         const r=done[id]=summary(found);
-        console.log(id,r.name,"|",r.passing+"/"+r.total,"pass |",r.usable,"usable |",r.coverage<MIN_SHARE?"HIDDEN":"visible");
+        console.log(id,r.name,"|",r.passing+"/"+r.total,"pass |",r.usable,"usable |",r.coverage<MIN_SHARE||!r.usable?"HIDDEN":"visible");
       }catch(error){
         const reason=error instanceof Error?error.message:"failed";
         done[id]={error:reason};process.exitCode=1;console.warn(id,"FAILED",reason);
