@@ -7,21 +7,23 @@ import { Icon, Strip } from "../../ui";
 type Option = { season: number; episode: number };
 type Title = { episode: number; title: string };
 type Film = Option & { title: string; year?: number; group?: string };
-type Props = Selection & { options: Option[]; initialTitles: Title[]; films?: Film[] };
+// Options from `open` onwards are listed but can't be chosen: no recap reaches them.
+type Props = Selection & { options: Option[]; open: number; initialTitles: Title[]; films?: Film[] };
 
 // Film titles are how people know which one they saw, so all of them are listed.
-function FilmPicker({slug, season, episode, films}: Selection & { films: Film[] }) {
+function FilmPicker({slug, season, episode, films, open}: Selection & { films: Film[]; open: number }) {
   const router = useRouter();
   const [index,setIndex] = useState(Math.max(0,films.findIndex(f=>f.season===season && f.episode===episode)));
-  const option = (f: Film, i: number) => <option value={i} key={i}>{f.title}{f.year ? " ("+f.year+")" : ""}</option>;
+  const option = (f: Film, i: number) => <option value={i} key={i} disabled={i>=open}>{f.title}{f.year ? " ("+f.year+")" : ""}</option>;
   const groups = [...new Set(films.map(f=>f.group))];
   return <form aria-labelledby="picker-heading" onSubmit={e=>{e.preventDefault();router.push(recapPath({slug, ...films[index]}));}}>
     <h2 id="picker-heading">Where did you leave off?</h2>
     <p id="picker-help">Choose the last film you finished. Films are listed in release order.</p>
+    {open < films.length && <p id="picker-reach" className="reach">Recaps go up to {films[open-1].title} for now. We don’t have enough plot detail for the next one yet.</p>}
     <Strip options={films} season={films[index].season} episode={films[index].episode}/>
     <div className="selects films">
       <label>Film
-        <span><select aria-describedby="picker-help picker-scope" value={index} onChange={e=>{
+        <span><select aria-describedby="picker-help picker-reach picker-scope" value={index} onChange={e=>{
           const next = Number(e.target.value);
           setIndex(next);
           window.history.replaceState(null,"",showPath({slug, ...films[next]}));
@@ -38,7 +40,7 @@ export default function Picker({films, ...props}: Props) {
   return films ? <FilmPicker {...props} films={films}/> : <EpisodePicker {...props}/>;
 }
 
-function EpisodePicker({slug, season: startSeason, episode: startEpisode, options, initialTitles}: Omit<Props,"films">) {
+function EpisodePicker({slug, season: startSeason, episode: startEpisode, options, open, initialTitles}: Omit<Props,"films">) {
   const router = useRouter();
   const [{season,episode},setSelection] = useState({season:startSeason,episode:startEpisode});
   const [titles,setTitles] = useState(initialTitles);
@@ -66,22 +68,24 @@ function EpisodePicker({slug, season: startSeason, episode: startEpisode, option
       })
       .catch(() => { /* Episode numbers and submission still work without titles. */ });
   }
+  const last = options[open-1];
   const title=titles.find(t=>t.episode===episode)?.title;
   return <form aria-labelledby="picker-heading" onSubmit={e=>{e.preventDefault();router.push(recapPath({slug, season, episode}));}}>
     <h2 id="picker-heading">Where did you leave off?</h2>
     <p id="picker-help">Choose the last episode you finished. Changing the season resets the episode.</p>
+    {open < options.length && <p id="picker-reach" className="reach">Recaps go up to season {last.season}, episode {last.episode} for now. We don’t have enough plot detail for the next one yet.</p>}
     <Strip options={options} season={season} episode={episode}/>
     <div className="selects">
       <label>Season
-        <span><select aria-describedby="picker-help" value={season} onChange={e=>select(Number(e.target.value), options.find(o=>o.season===Number(e.target.value))!.episode)}>
-          {[...new Set(options.map(o=>o.season))].map(s=><option value={s} key={s}>Season {s}</option>)}
+        <span><select aria-describedby="picker-help picker-reach" value={season} onChange={e=>select(Number(e.target.value), options.find(o=>o.season===Number(e.target.value))!.episode)}>
+          {[...new Set(options.map(o=>o.season))].map(s=><option value={s} key={s} disabled={s>last.season}>Season {s}</option>)}
         </select><Icon name="down" size={17}/></span>
       </label>
       <label>Episode
         <span><select aria-describedby="picker-scope" value={episode} onChange={e=>select(season, Number(e.target.value))}>
           {options.filter(o=>o.season===season).map(o=>{
             const title = o.episode <= episode && titles.find(t=>t.episode===o.episode)?.title;
-            return <option key={o.episode} value={o.episode}>Episode {o.episode}{title ? " · "+title : ""}</option>;
+            return <option key={o.episode} value={o.episode} disabled={options.indexOf(o)>=open}>Episode {o.episode}{title ? " · "+title : ""}</option>;
           })}
         </select><Icon name="down" size={17}/></span>
       </label>

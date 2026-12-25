@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {cacheKey} from "../../src/lib/recap-key";
 import {ceiling} from "../../src/lib/usage";
 import { shows, poster } from "../../src/lib/catalog";
-import { unlockedTitles } from "../../src/lib/episode-options";
+import { reach, unlockedTitles } from "../../src/lib/episode-options";
 import { boundedText, sameOrigin, visitorIp } from "../../src/lib/request";
 import { loadShow, prepare, showFile } from "../recap/sources";
 
@@ -78,4 +78,12 @@ test("dollar limits default safely, support zero and fail closed on invalid conf
   assert.equal(ceiling("",40),40);
   for(const value of ["0","-2","no","NaN","Infinity"])assert.equal(ceiling(value,40),0);
   assert.equal(ceiling("0.035",40),0.035);
+});
+
+test("the picker stops at the first episode without enough plot text",()=>{
+  const words=(...n:number[])=>reach(n.map(words=>({words})));
+  assert.equal(words(150,900,149,900),2);
+  assert.equal(words(150,900),2);
+  assert.equal(words(149,900),0);
+  assert.equal(words(),0);
 });

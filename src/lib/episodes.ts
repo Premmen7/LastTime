@@ -1,8 +1,7 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
 import { database } from "./database";
-import type { Episode } from "./episode-options";
-import { MIN_PLOT_WORDS } from "../../scripts/sources/parse";
+import { reach, type Episode } from "./episode-options";
 import { episodeId, sizes, type Choice, type Labels, type Selection } from "./catalog";
 
 const catalogEpisodes = unstable_cache(async (slug: string) => {
@@ -18,7 +17,7 @@ export async function numbered(slug: string) {
 export async function available(s:Selection){
   const rows=await numbered(s.slug);
   const stop=rows.findIndex(e=>e.season===s.season&&e.episode===s.episode);
-  return stop>=0&&rows.slice(0,stop+1).every(e=>e.words>=MIN_PLOT_WORDS);
+  return stop>=0&&stop<reach(rows);
 }
 
 export function validSelection(v: unknown): v is Selection {
