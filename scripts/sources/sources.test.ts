@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {polite,tvmaze,wikipedia} from "./fetch";
 import {allowed,extractPlot,matchEpisode,matchPosition,table,type Source} from "./parse";
-import {hasAired,measured,siteMatches} from "./discover";
+import {hasAired,measured,shareArticles,siteMatches} from "./discover";
 import {filmTitle,releaseYear,slots} from "./films";
 import {searchShows} from "../../src/lib/search";
 import {countsFor,evidence} from "./storage";
@@ -156,6 +156,27 @@ test("a differently spelled title is accepted by position only when the season o
   assert.equal(matchPosition(rows.slice(0,3),episodes,episodes[1]),undefined);
   assert.equal(matchPosition(listed(["A","B","Lifeboats","Sad Sack"]),episodes,episodes[1]),undefined);
 });
+test("one article for a story of several parts allows a stop only at the last part",()=>{
+  const ep=(season:number,episode:number,title:string)=>({season,episode,title});
+  const article=(e:ReturnType<typeof ep>,page:string,provider="wikipedia_article")=>
+    ({...e,provider,page,url:"https://en.wikipedia.org/wiki/"+page,revision:1,license:{text:"",url:""},text:"Plot"}) as Parameters<typeof shareArticles>[1][number];
+  const flags=(episodes:ReturnType<typeof ep>[],sources:Parameters<typeof shareArticles>[1])=>shareArticles(episodes,sources).episodes.map(e=>!!e.shared);
+  // Both parts link to one page.
+  const two=[ep(4,1,"Coral Palms, Part 1"),ep(4,2,"Coral Palms, Part 2"),ep(4,3,"Next")];
+  assert.deepEqual(flags(two,[article(two[0],"Coral"),article(two[1],"Coral"),article(two[2],"Next")]),[true,false,false]);
+  // Only the first part found the page, so the second gets it too.
+  const pilot=[ep(1,1,"Pilot"),ep(1,2,"Pilot"),ep(1,3,"Tabula Rasa")],shared=shareArticles(pilot,[article(pilot[0],"Pilot")]);
+  assert.deepEqual(shared.episodes.map(e=>!!e.shared),[true,false,false]);
+  assert.deepEqual(shared.sources.map(s=>s.episode),[1,2]);
+  // Separate pages, numbered titles, season breaks and shared tables stay as they are.
+  assert.deepEqual(flags(two,[article(two[0],"One"),article(two[1],"Two")]),[false,false,false]);
+  const plain=[ep(1,1,"Episode 1"),ep(1,2,"Episode 2")];
+  assert.deepEqual(flags(plain,[article(plain[0],"One")]),[false,false]);
+  const seasons=[ep(1,9,"Home (1)"),ep(2,1,"Home (2)")];
+  assert.deepEqual(flags(seasons,[article(seasons[0],"Home")]),[false,false]);
+  assert.deepEqual(flags(two,two.map(e=>article(e,"List","wikipedia_table"))),[false,false,false]);
+});
+
 test("announced episodes are left out until they air",()=>{
   const now=Date.parse("2026-12-24T00:00:00Z");
   assert.equal(hasAired({airstamp:"2026-12-23T00:00:00+00:00"},"Running",now),true);

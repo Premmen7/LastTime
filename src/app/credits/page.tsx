@@ -12,7 +12,7 @@ export default async function Credits() {
     <h1>Credits<span>.</span></h1>
     <p>LastTime uses English episode and film summaries to write and check each recap. Source links below a recap lead to the original articles, which may contain later plot details.</p>
     <h2>TVmaze</h2>
-    <p>Show names, episode titles, numbering and dates come from the <a href="https://www.tvmaze.com/api">TVmaze API</a> under {license}. Posters load directly from TVmaze and belong to their respective rights holders.</p>
+    <p>Show names, episode titles, numbering and dates come from the <a href="https://www.tvmaze.com/api">TVmaze API</a> under {license}. The title cards are our own drawings. Show and film names belong to their respective owners.</p>
     <div className="credit-links">{shows.map(s=><a key={s.slug} href={maze(s)}>{s.name} ↗</a>)}</div>
     <h2>Wikipedia</h2>
     <p>Standalone episode plots, episode tables and film plots by <a href="https://en.wikipedia.org/wiki/Wikipedia:Copyrights">Wikipedia contributors</a> are our primary source. We condense and reword these summaries under {license}.</p>

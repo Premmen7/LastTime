@@ -11,7 +11,7 @@ type Page={title:string;revid:number;text:{"*":string}};
 type Progress=(message:string)=>Promise<void>;
 export type Found={kind:"show"|"film";slug:string;id:number|null;name:string;year:number;image?:string;
   wiki:{title:string|null;method:string};fan:{domain:string|null;method:string;license:License|null};
-  episodes:(Episode&{words:number})[];coverage:number;issues:string[];sources:Source[]};
+  episodes:(Episode&{words:number;shared?:boolean})[];coverage:number;issues:string[];sources:Source[]};
 async function parse(site:string,page:string,license?:License){
   if(site!==wikipedia&&!allowed(license))throw Error("Licence required for community text");
   const result=await api<{parse?:Page}>(site,{action:"parse",page,prop:"text|revid",redirects:"1"},undefined,license);
@@ -168,9 +168,27 @@ export async function collect(id:number,progress:Progress=async()=>{}):Promise<F
   const image=show.image?.medium?.match(/medium_portrait\/(\d+\/\d+)\.jpg/)?.[1]??manual?.image;
   return measured({kind:"show",slug,id,name,year,image,wiki,fan,episodes,issues,sources});
 }
+// One article sometimes tells a story of several parts. Every part keeps it, so
+// later recaps have the whole story, but only the last part can be a stop.
+const story=(title:string)=>key(title.replace(/[\s,:–-]*\(?\b(?:(?:parts?|pt\.?)\s*)?(?:one|two|three|four|[1-4]|i{1,3}|iv)\)?\s*$/i,""));
+export function shareArticles<T extends Episode>(episodes:T[],sources:Source[]){
+  const articles=(e:Episode)=>sources.filter(s=>s.season===e.season&&s.episode===e.episode&&s.provider!=="wikipedia_table");
+  const added:Source[]=[];
+  for(const [i,e] of episodes.entries()){
+    const next=episodes[i+1],name=story(e.title);
+    if(!next||next.season!==e.season||!name||/^(episode|chapter|part|day)\d*$/.test(name)||name!==story(next.title)||articles(next).length)continue;
+    // The next part has no article of its own, so this one may cover both.
+    added.push(...articles(e).map(s=>({...s,season:next.season,episode:next.episode,title:next.title})));
+  }
+  const all=[...sources,...added];
+  const pages=episodes.map(e=>new Set(all.filter(s=>s.season===e.season&&s.episode===e.episode&&s.provider!=="wikipedia_table").map(s=>s.url)));
+  return {sources:all,episodes:episodes.map((e,i)=>({...e,
+    ...(pages.slice(i+1).some(p=>[...pages[i]].some(url=>p.has(url)))?{shared:true}:{})}))};
+}
 export function measured(found:Omit<Found,"coverage"|"episodes">&{episodes:Episode[]}):Found{
-  const counts=countsFor(evidence(found.name,found.episodes,found.sources));
-  return {...found,episodes:found.episodes.map((e,i)=>({...e,words:counts[i]})),
+  const {episodes,sources}=shareArticles(found.episodes,found.sources);
+  const counts=countsFor(evidence(found.name,episodes,sources));
+  return {...found,sources,episodes:episodes.map((e,i)=>({...e,words:counts[i]})),
     coverage:counts.filter(n=>n>=MIN_PLOT_WORDS).length/counts.length};
 }
 export async function saveSources({kind,slug,id,name,year,image,wiki,fan,episodes,coverage,issues,sources}:Found){

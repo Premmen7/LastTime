@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { poster, type Show } from "@/lib/catalog";
+import type { Show } from "@/lib/catalog";
 
 const paths = {
   clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
@@ -45,13 +45,18 @@ export function Logo() {
       <path d="M34 1.8c1.8-1.2 3.8-.3 3.8 1.8v20.8c0 2-2 3-3.8 1.8L19.5 15.9a2.3 2.3 0 0 1 0-3.8z"/>
     </svg>LastTime</Link>;
 }
-export function Poster({ show, lazy = false }: { show: Show; lazy?: boolean }) {
-  // The image request goes directly to TVmaze rather than a local image optimizer.
-  if(!show.image)return <span className="poster title-card" aria-hidden="true"><b>{show.name}</b></span>;
-  return <span className="poster">
-    {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img src={poster(show)} alt="" width="210" height="295" decoding="async"
-      loading={lazy ? "lazy" : "eager"} referrerPolicy="no-referrer"/>
+// We draw our own card, because posters belong to the studios. Each column is
+// a season and each block an episode, so every show gets its own picture.
+const tones = 8;
+export function Poster({ show }: { show: Show }) {
+  const shape = show.shape?.length ? show.shape : [1], most = Math.max(show.films ? 1 : 8, ...shape);
+  const tone = ([...show.slug].reduce((n, c) => Math.imul(n ^ c.charCodeAt(0), 16777619), 2166136261) >>> 13) % tones;
+  // Fit the longest word on one line, then the whole name in a few.
+  const size = Math.min(24 - show.name.length / 3, 142 / Math.max(...show.name.split(/[\s-]/).map(w => w.length)));
+  return <span className="poster" data-tone={tone} aria-hidden="true">
+    <span className="shape" style={{ "--of": shape.length } as React.CSSProperties}>{shape.map((n, i) =>
+      <em key={i} className={n > 30 ? "solid" : undefined} style={{ height: 100 * n / most + "%", "--n": n } as React.CSSProperties}/>)}</span>
+    <b style={{ "--size": size + "cqw" } as React.CSSProperties}>{show.name}</b>
   </span>;
 }
 

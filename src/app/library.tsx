@@ -59,7 +59,7 @@ export default function Library({ items }: { items: (Show & { seasons: number })
       {query.trim()&&kind!=="films"&&<SearchResults key={query.trim()} query={query.trim()} shown={matches.flatMap(s=>s.id??[])}/>}
       {matches.length ? <div className={list ? "shows rows" : "shows"}>{matches.map((show,i) =>
         <Link key={show.slug} id={i===0?"first-show":undefined} href={"/show/"+show.slug} className="card">
-          <Poster show={show} lazy={i >= 6}/>
+          <Poster show={show}/>
           <div className="caption"><h3>{show.name}</h3><p>{show.year}<i/> {show.films ? show.films.length+" films" : show.seasons+(show.seasons===1 ? " season" : " seasons")}</p></div>
           <Icon name="arrow"/>
         </Link>

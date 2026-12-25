@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {cacheKey} from "../../src/lib/recap-key";
 import {ceiling} from "../../src/lib/usage";
-import { shows, poster } from "../../src/lib/catalog";
-import { reach, unlockedTitles } from "../../src/lib/episode-options";
+import { shows } from "../../src/lib/catalog";
+import { choices, reach, unlockedTitles } from "../../src/lib/episode-options";
 import { boundedText, sameOrigin, visitorIp } from "../../src/lib/request";
 import { loadShow, prepare, showFile } from "../recap/sources";
 
@@ -49,7 +49,6 @@ test("20 separate audited shows qualify and only eligible words reach the genera
   assert.equal(new Set(shows.map(s=>s.id)).size, 20);
   assert.equal(new Set(shows.map(s=>s.file)).size, 20);
   for (const show of shows) {
-    assert.equal(poster(show),"https://static.tvmaze.com/uploads/images/medium_portrait/"+show.image+".jpg");
     assert.equal(showFile(show.name), show.file);
     const audit = await loadShow(process.cwd(), show.slug);
     assert.ok(audit.endpoint.includes("/shows/" + show.id + "/"));
@@ -78,6 +77,10 @@ test("dollar limits default safely, support zero and fail closed on invalid conf
   assert.equal(ceiling("",40),40);
   for(const value of ["0","-2","no","NaN","Infinity"])assert.equal(ceiling(value,40),0);
   assert.equal(ceiling("0.035",40),0.035);
+});
+
+test("a part that shares its article with a later part can't be a stop",()=>{
+  assert.deepEqual(choices([{words:200},{words:700,shared:true},{words:700},{words:10},{words:300}]),[true,false,true,false,false]);
 });
 
 test("the picker stops at the first episode without enough plot text",()=>{

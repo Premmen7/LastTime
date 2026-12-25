@@ -1,10 +1,9 @@
-// TVmaze /shows/{id}. Posters load directly from TVmaze, never through Next's image proxy.
 import { shows, type Show as Listed } from "./shows";
 export { shows };
 // A film series has no TVmaze ID. It lists its film titles so search can find them.
-export type Show = Omit<Listed,"id"> & { id: number | null; films?: string[] | null };
+// `shape` is the number of episodes in each season, drawn on the title card.
+export type Show = Omit<Listed,"id"|"image"> & { id: number | null; films?: string[] | null; shape?: number[] };
 export const findShow = (slug: string) => shows.find(show => show.slug === slug);
-export const poster = (show: Show) => "https://static.tvmaze.com/uploads/images/medium_portrait/" + show.image + ".jpg";
 export const maze = (show: Show) => "https://www.tvmaze.com/shows/" + show.id + "/" +
   (show.slug === "arcane" ? "arcane-league-of-legends" : show.slug.replace(/-\d+$/,""));
 export const sizes = { short: "30-second", standard: "Standard", detailed: "Detailed" };

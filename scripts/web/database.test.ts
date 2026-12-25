@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { database } from "../../src/lib/database";
-import { cached, holdCost, settleCost, dailyLimit, digest, finish, recordCost, reportProblem, reserve, status, todayUsage } from "../../src/lib/usage";
+import { cached, holdCost, settleCost, dailyLimit, digest, finish, recordCost, recentReports, reportProblem, reserve, status, todayUsage } from "../../src/lib/usage";
 import {cacheKey,fingerprint} from "../../src/lib/recap-key";
 import { shows } from "../../src/lib/catalog";
 import { loadEvidence } from "../sources/storage";
@@ -152,6 +152,8 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     assert.match(reads[0],/^select .* from lasttime\.recaps /i);
     assert.equal(await reportProblem(key, "mistake", "test", db), true);
     assert.equal(await reportProblem("not-saved", "mistake", "test", db), false);
+    assert.deepEqual((await recentReports(db)).map(r=>[r.reason,r.note,r.slug,r.season,r.episode,r.length]),
+      [["mistake","test","wednesday",1,1,"short"]]);
     assert.equal(await status(slot.id,db,async()=>false),undefined);
     const unused = await reserve(db, "unused", "two", ip);
     assert.ok("id" in unused);

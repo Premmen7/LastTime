@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import type { Recap } from "./catalog";
+import type { Choice, Recap } from "./catalog";
 import { database } from "./database";
 import { currentKey } from "./recap-version";
 
@@ -141,6 +141,16 @@ export async function finish(db: PoolClient, id: string, usd: number, document?:
   await recordCost(db, id, usd, document ? "complete" : "failed");
 }
 
+export type Report = { created: Date; reason: "spoiler" | "mistake"; note: string; name: string; slug: string; season: number; episode: number; length: Choice["length"] };
+// The newest reports, for the admin page. The key names the stop each is about.
+export async function recentReports(db: Reader = database()): Promise<Report[]> {
+  const { rows } = await db.query<Report>(`
+    select r.created,r.reason,r.note,coalesce(s.name,k[1]) as name,k[1] as slug,k[2]::int as season,k[3]::int as episode,k[4] as length
+    from (select *,regexp_match(cache_key,'-[a-f0-9]{64}-([a-z0-9-]+)-S([0-9]+)E([0-9]+)-(short|standard|detailed)$') k
+      from lasttime.reports order by created desc limit 50) r
+    left join lasttime.show_sources s on s.slug=k[1] where k is not null order by r.created desc`);
+  return rows;
+}
 export async function reportProblem(key: string, reason: string, note: string, db: Reader = database()) {
   const result = await db.query(`insert into lasttime.reports(id,cache_key,reason,note)
     select $1,cache_key,$3,$4 from lasttime.recaps where cache_key=$2`, [randomUUID(), key, reason, note]);

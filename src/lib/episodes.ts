@@ -1,14 +1,14 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
 import { database } from "./database";
-import { reach, type Episode } from "./episode-options";
+import { choices, type Episode } from "./episode-options";
 import { episodeId, sizes, type Choice, type Labels, type Selection } from "./catalog";
 
 const catalogEpisodes = unstable_cache(async (slug: string) => {
   const { rows } = await database().query<{episodes: (Episode & {words:number})[]}>(
     "select episodes from lasttime.show_sources where slug=$1 and ready", [slug]);
   return rows[0]?.episodes ?? [];
-}, ["numbered-sources-v1"], { revalidate: 3600 });
+}, ["numbered-sources-v2"], { revalidate: 3600 });
 
 export async function numbered(slug: string) {
   return /^[a-z0-9-]{1,100}$/.test(slug) ? catalogEpisodes(slug) : [];
@@ -17,7 +17,7 @@ export async function numbered(slug: string) {
 export async function available(s:Selection){
   const rows=await numbered(s.slug);
   const stop=rows.findIndex(e=>e.season===s.season&&e.episode===s.episode);
-  return stop>=0&&stop<reach(rows);
+  return stop>=0&&choices(rows)[stop];
 }
 
 export function validSelection(v: unknown): v is Selection {

@@ -49,9 +49,10 @@ Models and version live in `src/lib/recap-version.ts`. The current version is `s
 
 - `npx tsx scripts/sources/seed.ts FILE` loads `data/seed-shows.json` or `data/seed-films.json` into the live database. Add `--check` to measure coverage without touching the database. It is free but slow. Responses are kept in the ignored `data/source-cache/`, so run `--check` first and the real import reuses them. Run one at a time.
 - A film series is a row in `show_sources` with `kind='film'` and no `tvmaze_id`. Each film is an episode. A season is one film, or a named group such as a Marvel phase. Slugs end in `-films`.
-- Film titles are always listed in the picker. Later TV episode titles stay hidden. Films have no posters, because Wikipedia's are not freely licensed.
+- Film titles are always listed in the picker. Later TV episode titles stay hidden. Never show posters: they belong to the studios. `Poster` in `src/app/ui.tsx` draws a card from the show's seasons and episodes instead.
 - Only aired episodes count. Rerun the seed to pick up new episodes, since saved shows are not refreshed automatically.
 - When TVmaze and Wikipedia spell a title differently, `matchPosition()` accepts the row by number only if the rest of the season lines up. Keep it strict: a wrong match would leak a later plot.
+- One article sometimes covers several parts of a story. `shareArticles()` in `scripts/sources/discover.ts` marks every part but the last `shared`, and `choices()` refuses those as stops, because the article would give away the next part. `scripts/sources/share.ts` adds the marks to shows saved before 2026-12-25.
 
 ## The site
 
@@ -63,7 +64,7 @@ Models and version live in `src/lib/recap-version.ts`. The current version is `s
 - Don't keep limits in memory. Vercel runs many short-lived instances.
 - On Vercel, take the client IP only from `x-vercel-forwarded-for`, through `visitorIp()`. IPs and visitor cookies are stored only as hashes.
 - The Origin check in `src/lib/request.ts` stops cross-site browser requests, not scripts. It is not a rate limit.
-- `/admin` shows today's cost. `/api/report` saves viewer reports to `lasttime.reports`; no page displays them.
+- `/admin` shows today's cost. `/api/report` saves viewer reports to `lasttime.reports`, and `/admin` lists the newest 50.
 - All tables are in the private `lasttime` schema. Migrations in `supabase/migrations/` are applied by hand and must be safe to rerun. Add new ones to `scripts/web/setup.ts`, and apply them before deploying code that needs them.
 - Never log connection strings, API responses or source text.
 
@@ -71,7 +72,7 @@ Models and version live in `src/lib/recap-version.ts`. The current version is `s
 
 - Deployed on 2026-12-25 (commit `de013ad`): `story-v14`, film series support, access limits and the new design. Migrations 005 and 006 are applied to the live database. The 114 recaps saved before that are unreachable, so each is rewritten, and paid for, when someone next opens it.
 - **Checking the site can cost money.** Opening a recap that is not saved starts a paid run. Check recap pages with a plain request such as `curl`, which does not run the page.
-- Imported on 2026-12-25: 254 shows and 74 film series are visible, 145 shows are hidden (`data/audit/COVERAGE.md`). 154 shows can be chosen all the way through. 6,786 of 10,515 stops can be recapped. The picker greys out the rest and says how far recaps go (`reach()` in `src/lib/episode-options.ts`). 22 titles stop within the first few episodes (Lost, Succession, Silo).
+- Imported on 2026-12-25: 254 shows and 74 film series are visible, 145 shows are hidden (`data/audit/COVERAGE.md`). 154 shows can be chosen all the way through. 6,786 of 10,515 stops can be recapped. The picker greys out the rest and says how far recaps go (`reach()` in `src/lib/episode-options.ts`). About 20 titles stop within the first few episodes, many of them a few words short of the 150-word minimum (Succession, Silo).
 - `library()` hides a title whose first episode has too little plot text, whatever its coverage (Cobra Kai, One Piece, Veep and five others).
 - **Don't switch to Sonnet 5.6 without a new test.** The v13 run on 5.6 (`v13-sonnet56`) cost about twice as much per recap as v12 on 5.5, and every draft needed a repair. 13 of 15 finished recaps passed. The Bear was cut off by the cap, so it is untested.
 - Latest paid test, v14 on Sonnet 5.5 (`v14-sonnet55`): 27 of 27 passed. Before it, v13 on 5.5 passed 25 of 27.
@@ -80,5 +81,6 @@ Models and version live in `src/lib/recap-version.ts`. The current version is `s
   - The length trim cut Stark's sacrifice and Jane's death. Both now stay.
   - Two Phase One lines appeared under Phase Two. They now move to Phase One.
   - "The notes show that" and "a Albuquerque" are corrected by `tidy()` before the check.
+- `package.json` overrides several indirect packages to clear security warnings. `domutils` 4 breaks cheerio 1.2, so its warnings remain: slow or failed parsing of deeply nested pages during an import. Recheck when cheerio updates.
 - Known and not fixed: the checker sometimes rejects a line with only a number as its reason (two lines in the 30-second Watchmen recap). The importance rules are word lists, so the trim can still drop a plot point that uses none of those words.
 - Earlier release check, on v12 with Sonnet 5.5: 18 of 21 passed (Standard 6/7, Detailed 5/7, 30-second 7/7). See `data/audit/RELEASE-EXTRACTS.md`; the earlier blocked check is `data/audit/RELEASE-CHECK.md`. Its two prose-guard misses, Watchmen S1E9 Standard and The Bear S1E8 Detailed, both passed on v13.
