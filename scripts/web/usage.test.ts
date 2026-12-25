@@ -85,8 +85,8 @@ test("a part that shares its article with a later part can't be a stop",()=>{
 
 test("the picker stops at the first episode without enough plot text",()=>{
   const words=(...n:number[])=>reach(n.map(words=>({words})));
-  assert.equal(words(150,900,149,900),2);
-  assert.equal(words(150,900),2);
-  assert.equal(words(149,900),0);
+  assert.equal(words(100,900,99,900),2);
+  assert.equal(words(100,900),2);
+  assert.equal(words(99,900),0);
   assert.equal(words(),0);
 });

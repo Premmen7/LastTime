@@ -70,7 +70,22 @@ export function extractNotes(input:Input,index:number,notes:EpisodeNotes):Episod
     const window=closing?best.slice(-3):best.slice(0,2);
     return {ids:window.map(p=>p.id),text:window.map(p=>p.text).join(" ")};
   });
-  return validateNotes(input,index,{notes:extracted,cast:checked.cast});
+  const valid=validateNotes(input,index,{notes:extracted,cast:checked.cast});
+  // Several paraphrases can cite one passage. Keep its extract once.
+  const kept=valid.notes.filter((n,i,all)=>all.findIndex(m=>m.text===n.text)===i);
+  // The index can miss a death, or the event that starts a short plot. Add the
+  // main account's own sentences, in source order. This needs no model call.
+  const place=(n:EvidenceNote)=>Number(n.ids.at(-1)!.split(".")[1]);
+  const mains=new Set(main.map(p=>p.id)),cited=new Set(kept.flatMap(n=>n.ids));
+  const short=main.length<=10;
+  for(const extra of plotNotes(input,index,notes).notes){
+    if(extra.ids.every(id=>cited.has(id))||!short&&!fatal.test(extra.text))continue;
+    const inside=kept.findIndex(n=>n.ids.every(id=>extra.ids.includes(id)));
+    if(inside>=0){kept[inside]=extra;continue;}
+    const after=kept.findLastIndex(n=>mains.has(n.ids[0])&&place(n)<place(extra));
+    kept.splice(after+1,0,extra);
+  }
+  return {...valid,notes:kept};
 }
 // A film's plot is far longer than an episode's, and eight notes left out most
 // of the second half. Use every filtered sentence of the main account instead.
@@ -90,6 +105,7 @@ export function plotNotes(input:Input,index:number,notes:EpisodeNotes):EpisodeNo
   }
   return {episode:source.episode,notes:groups,cast:checked.cast};
 }
+export const fatal=/\b(?:dies?|died|dying|dead|deaths?|fatally|execut(?:es?|ed)|kill(?:s|ed|ing)?|murder(?:s|ed)?|sacrific\w+|suicide|decapitat\w+|rap(?:e|es|ed))\b/i;
 type Extraction={notes:{text:string;ids:number[]}[];cast:(Person & {ids:number[]})[]};
 // Refresh only the affected episode caches. An open ending must distinguish
 // what is visible from what a viewer might infer.

@@ -1,6 +1,6 @@
 import {bindRoles,roster,type Ref as Reference} from "./roles";
 import { storyRequest, type Send } from "./messages";
-import { extractNotes, plotNotes, validateNotes, type EpisodeNotes, type Person } from "./notes";
+import {fatal, extractNotes, plotNotes, validateNotes, type EpisodeNotes, type Person } from "./notes";
 import { hints, names, openQuote, sentences, tag, type Input } from "./sources";
 
 export type Story={
@@ -17,8 +17,8 @@ type Draft={premise:Line;seasons:{season:number;paragraph:Line[]}[];whereYouLeft
 export class VerificationError extends Error {}
 export const ranges={short:[60,90,76],standard:[180,260,215],detailed:[400,550,465]} as const;
 export const writer=`Tell a returning viewer the story through the specified stop, from numbered checked notes alone. Plan the main turns of each season and connect actions to consequences when stated. Cover the ensemble, stakes, major reveals and how important deaths happen. No outside information, predictions, foreshadowing, episode numbers in prose or markup. Distinguish claims, plans and offers from actual outcomes. Use names consistently, preferably as subjects. Code will add brief introductions. Don't invent labels. The roles list gives name, checked role and note ID.
-Return a one-sentence premise establishing the situation, one flowing paragraph per listed season in order and a separate whereYouLeftOff ending. Each text field holds one complete sentence. Choose the refs first for EACH sentence. Cite the exact integer note IDs that state its facts, including any stated role. Use only needed IDs, usually one or two. Each paragraph must use that season's events. For the ending, use only closingRefs. End on the actual final scene stated by the notes without inventing context or repeating the preceding line.
-Aim at words.target including premise and ending. Short: one brief clause per season plus a one-sentence ending, no digressions. Standard: about twelve sentences TOTAL across the entire recap. Detailed: about twenty-five. Put all earlier events in the season paragraphs. Reserve whereYouLeftOff for one or two short sentences strictly about the final scene. Use explicit subjects there, not pronouns. Each ending sentence must stand alone. If the outcome is uncertain, describe only the visible action. Do not repeat any event. The notes are exact evidence excerpts. Retell them in natural language. Avoid cast actor names in parentheses, quotation and copying long stretches. Never fill a gap from memory. If a note lacks a clear actor, use a different note. Keep the direction of each action, tense, sequence, negation and degree of certainty. A flashback during an interview does not cause the interview. Implication and indirect speech are not explicit admissions. Don't imply a causal connection just because events follow one another. Short: the entire recap must fit in 60-90 words including the ending. Budget at most 12 words per line for long histories. Never repeat the closing event in a season or the premise in the first paragraph.`;
+Return a one-sentence premise establishing the situation, one flowing paragraph per listed season in order and a separate whereYouLeftOff ending. Each text field holds one complete sentence. Choose the refs first for EACH sentence. Cite the exact integer note IDs that state its facts, including any stated role. Use only needed IDs, usually one or two. A sentence that joins several events needs a note for each. Each paragraph must use that season's events: cite only notes inside its seasonNotes range. For the ending, use only closingRefs. End on the actual final scene stated by the notes without inventing context or repeating the preceding line.
+Aim at words.target including premise and ending. Short: one brief clause per season plus a one-sentence ending, no digressions. Standard: about twelve sentences TOTAL across the entire recap. Detailed: about twenty-five. Put all earlier events in the season paragraphs. Reserve whereYouLeftOff for one or two short sentences strictly about the final scene. Use explicit subjects there, not pronouns. Each ending sentence must stand alone. If the outcome is uncertain, describe only the visible action. Do not repeat any event. The notes are exact evidence excerpts. Retell them in natural language. Avoid cast actor names in parentheses, quotation and copying long stretches. Never fill a gap from memory. If a note lacks a clear actor, use a different note. Keep the direction of each action, tense, sequence, negation and degree of certainty. A flashback during an interview does not cause the interview. Implication and indirect speech are not explicit admissions. Don't imply a causal connection just because events follow one another. Short: the entire recap must fit in 60-90 words including the ending. Budget at most 12 words per line for long histories. Before later events, say who the main character is and what they set out to do. Leave out side plots to stay within the budget. Never repeat the closing event in a season or the premise in the first paragraph.`;
 
 
 export function references(input:Input,notes:EpisodeNotes[],archived=false):Reference[]{
@@ -181,9 +181,23 @@ export async function verifyDraft(input:Input,story:Story,refs:Reference[],send:
     return {index:i+1,text,refs:ids};
   });
   const round=revision?"recheck":"check";
-  const result=await send(round,storyRequest(round,reviewRules,packet(refs,rows.flatMap(r=>r.refs)),{rows},input.stop.length)) as
-    {checks:{index:number;supported:boolean;reason:string}[]};
+  type Review={checks:{index:number;supported:boolean;reason:string}[]};
+  const result=await send(round,storyRequest(round,reviewRules,packet(refs,rows.flatMap(r=>r.refs)),{rows},input.stop.length)) as Review;
   if(!Array.isArray(result?.checks)||result.checks.length!==rows.length)throw new VerificationError("Incomplete review");
+  // Note numbers alone are the reason for a supported line, so a rejection that
+  // gives only those contradicts itself. Ask once more about just those lines.
+  // They stay rejected unless the second answer clearly supports them.
+  const unclear=rows.filter(row=>result.checks.some(c=>c?.index===row.index&&c.supported===false&&
+    typeof c.reason==="string"&&/^[\d\s,;.[\]]*$/.test(c.reason)));
+  if(unclear.length){
+    const again=await send(round,storyRequest(round,reviewRules,packet(refs,unclear.flatMap(r=>r.refs)),
+      {rows:unclear,otherLines:rows.filter(r=>!unclear.includes(r)).map(({index,text})=>({index,text}))},input.stop.length)) as Review;
+    for(const row of unclear){
+      const hits=Array.isArray(again?.checks)?again.checks.filter(c=>c?.index===row.index):[];
+      if(hits.length===1&&typeof hits[0].supported==="boolean"&&typeof hits[0].reason==="string")
+        result.checks=result.checks.map(c=>c.index===row.index?hits[0]:c);
+    }
+  }
   return rows.map((row):Decision=>{
     const hits=result.checks.filter(r=>r?.index===row.index),v=hits[0];
     if(hits.length!==1||typeof v.supported!=="boolean"||typeof v.reason!=="string")
@@ -232,7 +246,6 @@ function evidenceGap(text:string,notes:Reference[]){
 // season at the stop, or the second half of an only season), and so does the
 // line that introduces someone a later line mentions.
 const turn=/\b(?:dies?|dying|death|killed|kills?|killing|murders?|sacrific\w+|destroys?|destroyed|defeats?|defeated|decapitates?|disintegrat\w+|erases?|escapes?|reveals?|discovers?|learns?|betrays?|captured?|captures|marry|marries|joins?|becomes?|surrenders?)\b/i;
-const fatal=/\b(?:dies?|died|dying|dead|deaths?|kill(?:s|ed|ing)?|murder(?:s|ed)?|sacrific\w+|suicide|decapitat\w+|rap(?:e|es|ed))\b/i;
 const event=/\b(?:confess\w*|arrest(?:s|ed)?|attack\w*|assault\w*|shoots?|shot|hang(?:s|ed|ing)|awaken\w*|activates?|reports?|reveal\w*|discover\w*|quits?|resigns?|gropes?|wounds|abandons?|expos(?:es?|ed|ing)|dumps)\b/i;
 const worth=(text:string,recent:boolean,introduces:boolean)=>
   (fatal.test(text)?4:turn.test(text)||event.test(text)?2:0)+(recent?1:0)+(introduces?1:0);
@@ -258,7 +271,7 @@ export function finishStory(input:Input,story:Story,checks:Decision[],refs:Refer
   for(const c of checks)if(!c.supported)c.dropped=c.reason||"Unsupported";
   const kept=()=>checks.filter(c=>c.supported&&!c.dropped);
   const block=(n:number)=>kept().filter(c=>blocks[c.index-1]===n);
-  const max=ranges[input.stop.length][1]*1.25;
+  const max=ranges[input.stop.length][1]*(input.stop.length==="short"?1.3:1.25);
   // When the conclusion repeats a previous sentence, keep the conclusion.
   // Never empty a season or combine claims after review.
   const terms=(text:string)=>new Set(text.toLowerCase().match(/[\p{L}\d]{3,}/gu)??[]);
@@ -296,23 +309,30 @@ export function finishStory(input:Input,story:Story,checks:Decision[],refs:Refer
     line.dropped="Unsignalled return to an earlier episode";
   // Trim last, so nothing is cut for length that another rule already made room
   // for. Take the least important line first, from the fullest season, spreading the
-  // cuts out (or the longest line, in the shortest recap), and never the one that says who the next line is about. Keep each season's first and
+  // cuts out (or the earliest line, in the shortest recap), and never the one that says who the next line is about. Keep each season's first and
   // last lines, except in the shortest recap. Length never blocks publication.
   const latest=story.seasons.at(-1)?.season;
   const recent=(c:Decision)=>story.seasons.length>1?blocks[c.index-1]===latest:c.index>lines.length/2;
   const introduces=(c:Decision)=>names(c.text).some(n=>kept().some(o=>o.index>c.index&&literal(n).test(o.text))&&
     !kept().some(o=>o.index<c.index&&literal(n).test(o.text)));
+  // The first line about the main character, whoever most later lines mention,
+  // says who they are. Without it the shortest recap makes no sense. Protect only
+  // that one line: guarding every character's debut pushed out the plot.
+  const later=(c:Decision)=>Math.max(0,...names(c.text).filter(n=>!kept().some(o=>o.index<c.index&&literal(n).test(o.text)))
+    .map(n=>kept().filter(o=>o.index>c.index&&literal(n).test(o.text)).length));
+  const debut=input.stop.length==="short"?[...kept()].sort((a,b)=>later(b)-later(a)||a.index-b.index)[0]:undefined;
+  const opening=debut&&later(debut)>=3?debut:undefined;
   const size=()=>kept().reduce((n,c)=>n+words(c.text),0),trimmed:Decision[]=[];
   while(size()>max){
     const cuts=story.seasons.flatMap(({season})=>{
       const row=block(season);
       const free=input.stop.length==="short"?row.length>1?row:[]:row.slice(1,-1);
       return free.filter(c=>{const next=row[row.indexOf(c)+1];return !next||!leans(next.text);})
-        .map(c=>({c,size:row.length,value:worth(c.text,recent(c),introduces(c)),
+        .map(c=>({c,size:row.length,value:worth(c.text,recent(c),introduces(c))+(c===opening?5:0),
           beside:[c.index-2,c.index].filter(i=>checks[i]?.dropped==="Length trim").length}));
     });
     cuts.sort((a,b)=>a.value-b.value||b.size-a.size||
-      (input.stop.length==="short"?words(b.c.text)-words(a.c.text):a.beside-b.beside)||a.c.index-b.c.index);
+      (input.stop.length==="short"?0:a.beside-b.beside)||a.c.index-b.c.index);
     if(!cuts.length)break;
     cuts[0].c.dropped="Length trim";
     trimmed.unshift(cuts[0].c);
@@ -333,8 +353,15 @@ export function finishStory(input:Input,story:Story,checks:Decision[],refs:Refer
   return final;
 }
 
-const revisionRules=`Repair only the indexed sentences below. Keep the same 1-based index. For each, paraphrase one clear fact directly stated in the offered notes. Remove unsupported clauses and confusing pronouns. Correct a wrong actor, time or outcome precisely. If the claim cannot be repaired, replace it with a different simple supported fact from the given notes for that season. For an ending use a named subject, one action near the end of its own original note, and no backstory. Preserve uncertainty. Never repeat an event from another ending line. Return one complete sentence per correction and only its supporting integer note IDs. Never guess. No markup or episode codes.`;
+const revisionRules=`Repair only the indexed sentences below. Keep the same 1-based index. The reason names what is wrong. Keep the sentence's main event and take out only the unsupported detail, clause or confusing pronoun, citing the offered notes that state what remains. If it joins several events, keep the most important supported one. Correct a wrong actor, time or outcome precisely. Only if no event in it is supported, replace it with a different simple supported fact from the given notes for that season. For an ending use a named subject, one action near the end of its own original note, and no backstory. Preserve uncertainty. Never repeat an event from another ending line. Return one complete sentence per correction and only its supporting integer note IDs. Never guess. No markup or episode codes.`;
 
+// The writer sometimes cites only one of the notes a line uses. Offer the notes
+// that share the most words with it, or the repair can only change the subject.
+export function alike(options:number[],line:string,text:(id:number)=>string,count:number){
+  const terms=(s:string)=>new Set(s.toLowerCase().match(/[\p{L}\d]{4,}/gu)??[]);
+  const wanted=terms(line),score=new Map(options.map(n=>[n,[...terms(text(n))].filter(t=>wanted.has(t)).length]));
+  return options.filter(n=>score.get(n)!>1).sort((a,b)=>score.get(b)!-score.get(a)!||a-b).slice(0,count);
+}
 // A film has many more notes than a repair needs. Offer those around the cited ones.
 function nearest(options:number[],refs:number[],count:number){
   const gap=(n:number)=>Math.min(...refs.map(r=>Math.abs(r-n)));
@@ -349,9 +376,10 @@ async function revise(input:Input,story:Story,refs:Reference[],failures:Decision
     const section=blocks[c.index-1];
     const options=refs.flatMap((r,i)=>!r.person&&(section===-1?r.episode===tag(input.stop):
       story.sentenceEpisodes[c.index-1].includes(r.episode))?[i+1]:[]);
+    const season=refs.flatMap((r,i)=>!r.person&&(section?r.episode.startsWith("S"+section+"E"):options.includes(i+1))?[i+1]:[]);
     return {index:c.index,text:c.text,section:section===-1?"ending":section||"premise",
       reason:unsafe(input,c.reason)?"Use one directly supported fact.":c.reason,refs:c.refs,
-      choices:[...new Set([...c.refs,...section===-1?options.slice(-2):nearest(options,c.refs,8)])]};
+      choices:[...new Set([...c.refs,...section===-1?options.slice(-2):[...nearest(options,c.refs,8),...alike(season,c.text,n=>refs[n-1].text,4)]])]};
   });
   const result=await send("fix",storyRequest("fix",revisionRules,packet(refs,targets.flatMap(t=>t.choices)),
     {targets},input.stop.length)) as {edits:(Line&{index:number})[]};
@@ -394,6 +422,29 @@ export function filmSelection(films:number[][],text:(id:number)=>string){
   });
 }
 
+// Decisions start a story as often as deaths do.
+const choice=/\b(?:agrees?|partner\w*|proposes?|decides?|accepts?|refuses?|offers?|reali[sz]es?|diagnos\w+|pregnant)\b/i;
+// Offer every note while they fit. A longer show shares the space between its
+// episodes, with extra detail at the stop. One note each was too few: it left
+// out the largest events of whole seasons.
+export function showSelection(episodes:number[][],text:(id:number)=>string){
+  const size=episodes.length;
+  if(episodes.flat().length<=filmNotes)return episodes.flat();
+  return episodes.flatMap((ids,i)=>{
+    const take=Math.max(i>=size-2?12:1,Math.floor(filmNotes/size));
+    if(ids.length<=take)return ids;
+    // The first note of the show sets the scene. After that keep the deaths, then
+    // the most important note from each stretch, and the later one on a tie.
+    const first=i?[]:[ids[0]],room=take-first.length;
+    const deaths=ids.filter(id=>!first.includes(id)&&fatal.test(text(id))).slice(-room);
+    const rest=ids.filter(id=>!first.includes(id)&&!deaths.includes(id)),count=Math.min(room-deaths.length,rest.length);
+    const value=(id:number)=>worth(text(id),false,false)+(choice.test(text(id))?1:0);
+    return [...first,...deaths,...Array.from({length:count},(_,j)=>
+      rest.slice(Math.floor(j*rest.length/count),Math.floor((j+1)*rest.length/count))
+        .reduce((best,id)=>value(id)>=value(best)?id:best))].sort((a,b)=>a-b);
+  });
+}
+
 export async function writeStory(input:Input,notes:EpisodeNotes[],send:Send,onRetry:(reason:string,rejected?:Story)=>void=()=>{},decisions:Decision[]=[]){
   const refs=references(input,notes),roles=roster(refs,input);
   const byEpisode=new Map<string,number[]>();
@@ -401,41 +452,41 @@ export async function writeStory(input:Input,notes:EpisodeNotes[],send:Send,onRe
     if(!r.person)byEpisode.set(r.episode,[...byEpisode.get(r.episode)??[],i+1]);
   });
   // Reuse the same cached source prefix for every length at this stop.
-  const allotment=45;
-  const selected=input.films?filmSelection([...byEpisode.values()],id=>refs[id-1].text):[...byEpisode.values()].flatMap((ids,i)=>{
-    // Retain notes across the whole history, with extra detail at the stop.
-    const take=i>=byEpisode.size-2?8:Math.max(1,Math.round(allotment/byEpisode.size));
-    if(take===1){
-      if(i===0)return [ids[0]];
-      const turn=ids.find(id=>/\b(?:dies?|killed|kills?|shoots?|discovers?|reveals?|confesses?|arrested|realizes?|betrays?|agrees?|partners?)\b/i.test(refs[id-1].text));
-      return [turn??ids[Math.floor(ids.length/2)]];
-    }
-    return ids.length<=take?ids:Array.from({length:take},(_,j)=>ids[Math.round(j*(ids.length-1)/(take-1))]);
-  });
+  const selected=(input.films?filmSelection:showSelection)([...byEpisode.values()],id=>refs[id-1].text);
   const seasons=[...new Set(input.sources.map(s=>Number(s.episode.split("E")[0].slice(1))))];
   const [min,max,target]=ranges[input.stop.length];
-  const request={seasons,stop:tag(input.stop),closingRefs:byEpisode.get(tag(input.stop))?.slice(-2),
+  const seasonNotes=seasons.map(season=>{
+    const own=selected.filter(id=>refs[id-1].episode.startsWith("S"+season+"E"));
+    return {season,from:own[0],to:own.at(-1)};
+  });
+  const request={seasons,seasonNotes,stop:tag(input.stop),closingRefs:byEpisode.get(tag(input.stop))?.slice(-2),
     length:input.stop.length,words:{min,max,target},roles:roles.map(r=>[r.name,r.role,r.ref]),
     ...(input.films?{films:"This is a film series. Each season number stands for one film or a named group of films. Never write season or episode in the prose. The latest film matters most: its season paragraph must reach the climax and say how it is resolved, including who wins and which main characters die, not only its opening. Put that ahead of early setup."}:{})};
-  const result=await send("write",storyRequest("write",writer,packet(refs,selected),request,input.stop.length)) as Draft;
-  const draft=assemble(result,refs);
-  const safe=withoutUnsafe(input,draft),removed=safe.removed;
-  let story=safe.story;
-  // Log only the reason. The removed text may contain a spoiler.
-  if(removed.length)onRetry("Removed before review: "+removed.join(", "));
-  // Keep overflow in the season paragraph, without losing any refs or
-  // changing the order of the sentences the checker will see.
-  const closing=sentences(story.whereYouLeftOff);
-  const limit=input.stop.length==="short"?1:2;
-  if(closing.length>limit&&story.seasons.length){
-    story.seasons.at(-1)!.paragraph+=" "+closing.slice(0,-limit).join(" ");
-    story.whereYouLeftOff=closing.slice(-limit).join(" ");
-  }
-  if(story.sentenceRefs?.length===parts(story).length)story=placeLines(story,refs);
-  const blocked=guard(input,story);
-  if(blocked){
+  // A draft that leaves a season or the ending without its own events can't be
+  // repaired line by line. Ask for one new draft before giving up.
+  let story:Story|undefined,retry:object={};
+  for(let attempt=0;!story;attempt++){
+    const result=await send("write",storyRequest("write",writer,packet(refs,selected),{...request,...retry},input.stop.length)) as Draft;
+    const draft=assemble(result,refs);
+    const safe=withoutUnsafe(input,draft),removed=safe.removed;
+    let next=safe.story;
+    // Log only the reason. The removed text may contain a spoiler.
+    if(removed.length)onRetry("Removed before review: "+removed.join(", "));
+    // Keep overflow in the season paragraph, without losing any refs or
+    // changing the order of the sentences the checker will see.
+    const closing=sentences(next.whereYouLeftOff);
+    const limit=input.stop.length==="short"?1:2;
+    if(closing.length>limit&&next.seasons.length){
+      next.seasons.at(-1)!.paragraph+=" "+closing.slice(0,-limit).join(" ");
+      next.whereYouLeftOff=closing.slice(-limit).join(" ");
+    }
+    if(next.sentenceRefs?.length===parts(next).length)next=placeLines(next,refs);
+    const blocked=guard(input,next);
+    if(!blocked){story=next;break;}
     onRetry("Draft blocked: "+blocked,draft);
-    throw new VerificationError(blocked);
+    const empty=next.seasons.filter(s=>!s.paragraph).map(s=>s.season);
+    if(attempt||!empty.length&&next.whereYouLeftOff)throw new VerificationError(blocked);
+    retry={lastDraft:empty.length?"Rejected: no events of their own in seasons "+empty.join(", ")+". Check seasonNotes.":"Rejected: no ending from closingRefs."};
   }
   story.cast=[];
   bindRoles(story,roles,refs);

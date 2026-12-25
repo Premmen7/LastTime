@@ -88,6 +88,8 @@ test("keep only the longest plot section, or non-Fandom introductory prose",()=>
   assert.equal(extractPlot(html,true),"A visitor arrives.");
   assert.equal(extractPlot("<p>Plot.</p><h2>Release</h2><p>Promo</p>",false),"Plot.");
   assert.equal(extractPlot("<p>Promo</p>",true),"");
+  // A scene heading that merely contains "cast" is still plot.
+  assert.equal(extractPlot("<h2>Plot</h2><h3>At Castle Black</h3><p>Jon returns.</p><h3>Cast</h3><p>Actor</p>",false),"Jon returns.");
 });
 const ep={season:1,episode:1,title:"Pilot"};
 const source=(provider:Source["provider"],text:string):Source=>({...ep,license,provider,text,url:"https://example.org",page:"Pilot",revision:1});

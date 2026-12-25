@@ -17,6 +17,9 @@ function summary(f:Found):Row{
     low:weak.map(e=>e.season+"x"+e.episode+" "+e.title+": "+e.words)};
 }
 async function coverage(){
+  // The saved share depends on the minimum, so a new minimum changes every title.
+  await database().query(`update lasttime.show_sources set coverage=(select avg(case when (e->>'words')::int>=$1 then 1.0 else 0 end)
+    from jsonb_array_elements(episodes) e) where ready and jsonb_array_length(episodes)>0`,[MIN_PLOT_WORDS]);
   const {rows}=await database().query<Omit<Found,"issues">&{issues:string[]}>(
     "select slug,kind,name,episodes,coverage,issues from lasttime.show_sources where ready order by kind desc,name");
   const list=rows.map(r=>summary(r)),shown=(r:Row)=>r.coverage>=MIN_SHARE&&r.usable>0,visible=list.filter(shown);

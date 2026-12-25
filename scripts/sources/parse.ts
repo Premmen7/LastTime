@@ -7,7 +7,7 @@ export type Source = Episode & {
   provider:"wikipedia_article"|"wikipedia_table"|"fandom"; page:string; url:string;
   revision:number; license:License; text:string;
 };
-export const MIN_PLOT_WORDS=150;
+export const MIN_PLOT_WORDS=100;
 export const MIN_SHARE=0.8;
 export const wordCount=(s:string)=>s.match(/[\p{L}\p{N}]+(?:['’‐‑-][\p{L}\p{N}]+)*/gu)?.length??0;
 export const tidy=(s:string)=>s.replace(/\s+/g," ").trim();
@@ -44,7 +44,7 @@ export function extractPlot(html:string,fandom:boolean){
     if(node.tagName!=="p"){
       if(/^(plot|plot summary|summary|synopsis|recap|full plot|full synopsis)$/i.test(text)){
         section=[];sections.push(section);
-      }else if(node.tagName==="h2"||section===intro||/production|reception|release|trivia|behind|continuity|notes|quotes|references|future|spoiler|cast/i.test(text))section=undefined;
+      }else if(node.tagName==="h2"||section===intro||/production|reception|release|trivia|behind|continuity|notes|quotes|references|future|spoiler|broadcast|\bcast(?:ing)?\b/i.test(text))section=undefined;
     }else if(text && !/^["“].*["”]$/.test(text))section?.push(text);
   });
   return sections.map(s=>s.join("\n\n")).filter(Boolean).sort((a,b)=>wordCount(b)-wordCount(a))[0]??(fandom?"":intro.join("\n\n"));
