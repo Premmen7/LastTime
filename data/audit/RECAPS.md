@@ -1,8 +1,6 @@
 # Full-source recap tests
 
-Spoilers through each listed stop. The totals include notes, rejected drafts, repeat checks and corrections. Elapsed times sum the recorded runs and exclude manual review. Drafts were reused during testing. These figures measure total test spend, not the price of one request.
-
-Total charged $4.8852894 with $0.0000000 outstanding.
+Spoilers through each listed stop. The totals include notes, rejected drafts, repeat checks and corrections. Elapsed times sum the recorded runs and exclude manual review. Drafts were reused during testing.
 
 All 263 source links match licensed episode records at or before the selected stop. The saved outputs below include two edited samples. For Breaking Bad S4E10 and Severance S2E7, I revised the drafts using the episode articles and ran the automated reviewer again. The other four did not need manual prose edits. First introductions still vary. For example, Gale in the short recap and Reghabi in Severance could use a clearer role.
 
@@ -10,7 +8,7 @@ The [S4E9 article](https://en.wikipedia.org/wiki/Bug_(Breaking_Bad)) reports wha
 
 ## The Bear S1E8 · Standard
 
-$0.5117461 · 99.8s · saved · 6 recorded runs
+99.8s · saved · 6 recorded runs
 
 Carmy, a fine-dining chef, returns to Chicago to run The Original Beef, the sandwich shop his brother Michael owned until Michael's death.
 
@@ -47,7 +45,7 @@ Summarised and changed from the linked contributors’ plots. [CC BY-SA 4.0](htt
 
 ## Breaking Bad S4E10 · Standard
 
-$1.0806859 · 149.9s · Edited against source passages before final automated verification · 9 recorded runs
+149.9s · Edited against source passages before final automated verification · 9 recorded runs
 
 Walt White, a high school chemistry teacher in Albuquerque, learns he has inoperable lung cancer and starts cooking meth to provide for his family.
 
@@ -164,7 +162,7 @@ Summarised and changed from the linked contributors’ plots. [CC BY-SA 4.0](htt
 
 ## Breaking Bad S5E8 · 30-second
 
-$1.0256277 · 113.6s · saved · 6 recorded runs
+113.6s · saved · 6 recorded runs
 
 Walt, a chemistry teacher with lung cancer, cooks meth with former student Jesse to provide for his family.
 
@@ -289,7 +287,7 @@ Summarised and changed from the linked contributors’ plots. [CC BY-SA 4.0](htt
 
 ## Severance S2E7 · Standard
 
-$0.9316112 · 120.7s · Edited against source passages before final automated verification · 9 recorded runs
+120.7s · Edited against source passages before final automated verification · 9 recorded runs
 
 At Lumon Industries, severed employees have separate work and home selves, called innies and outies, who share no memories.
 
@@ -346,7 +344,7 @@ Summarised and changed from the linked contributors’ plots. [CC BY-SA 4.0](htt
 
 ## Baby Reindeer S1E7 · Standard
 
-$0.2875431 · 94.9s · saved · 7 recorded runs
+94.9s · saved · 7 recorded runs
 
 Donny Dunn, a struggling comedian working behind the bar of a London pub, gives a free cup of tea to Martha, a customer who cannot afford anything.
 
@@ -374,7 +372,7 @@ Summarised and changed from the linked contributors’ plots. [CC BY-SA 4.0](htt
 
 ## Watchmen S1E9 · Standard
 
-$1.0480754 · 154.7s · saved · 6 recorded runs
+154.7s · saved · 6 recorded runs
 
 In a Tulsa where police wear masks, detective Angela Abar also fights the Seventh Kavalry, a violent group targeting officers, as the vigilante Sister Night.
 

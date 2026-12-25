@@ -1,6 +1,6 @@
 # LastTime pass-rate audit
 
-**Hold for review.** The full seven-request generation run delivered 0/7. The baseline delivered 1/7. The goal was 6/7 or better. The average full-run attempt cost $0.16259770. With zero deliveries, cost per delivered recap is undefined. All failed attempts stayed out of the final recap cache. No recap text was edited by hand.
+**Hold for review.** The full seven-request generation run delivered 0/7. The baseline delivered 1/7. The goal was 6/7 or better. All failed attempts stayed out of the final recap cache. No recap text was edited by hand.
 
 ## Before any paid calls
 
@@ -32,42 +32,42 @@ Each row counts individual final reasons. Support includes actor, target, ambigu
 
 ## Generation results
 
-All requests were Standard except Breaking Bad S5E8. Costs include episode notes when needed, revisions, sentence checks and escalations. A note call count of zero means no extraction was billed. The second Bear request reused notes. Overturns count individual sentence decisions, including fresh checks after edits. No sentence verdict was reused in place of a required final check.
+All requests were Standard except Breaking Bad S5E8. A note call count of zero means no extraction was billed. The second Bear request reused notes. Overturns count individual sentence decisions, including fresh checks after edits. No sentence verdict was reused in place of a required final check.
 
 ### Full seven-request run
 
-| Request | Result | Cost | Seconds | Note calls | Repairs | Overturned / escalated | Final reasons |
-|---|---|---:|---:|---:|---:|---:|---|
-| The Bear S1E8 | Failed | $0.08289130 | 27.3 | 0 | 2 | 0/0 | 5 support, 3 intro |
-| Breaking Bad S4E10 | Failed | $0.28934004 | 98.5 | 44 | 2 | 0/0 | 6 support, 2 citation, 2 intro |
-| Breaking Bad S5E8 (30s) | Failed | $0.22449294 | 43.1 | 11 | 2 | 0/0 | 6 support, 1 citation, 4 intro, 1 length |
-| Severance S2E7 | Failed | $0.21413073 | 61.0 | 17 | 2 | 0/0 | 7 support, 4 intro, 1 length |
-| Baby Reindeer S1E7 | Failed | $0.11496608 | 44.2 | 7 | 2 | 4/7 | 3 support |
-| Watchmen S1E9 | Failed | $0.13180563 | 41.5 | 9 | 2 | 0/0 | 5 support, 1 citation, 1 intro |
-| The Bear S1E8 (repeat) | Failed | $0.08055715 | 22.8 | 0 | 2 | 0/0 | 4 support, 1 intro |
+| Request | Result | Seconds | Note calls | Repairs | Overturned / escalated | Final reasons |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| The Bear S1E8 | Failed | 27.3 | 0 | 2 | 0/0 | 5 support, 3 intro |
+| Breaking Bad S4E10 | Failed | 98.5 | 44 | 2 | 0/0 | 6 support, 2 citation, 2 intro |
+| Breaking Bad S5E8 (30s) | Failed | 43.1 | 11 | 2 | 0/0 | 6 support, 1 citation, 4 intro, 1 length |
+| Severance S2E7 | Failed | 61.0 | 17 | 2 | 0/0 | 7 support, 4 intro, 1 length |
+| Baby Reindeer S1E7 | Failed | 44.2 | 7 | 2 | 4/7 | 3 support |
+| Watchmen S1E9 | Failed | 41.5 | 9 | 2 | 0/0 | 5 support, 1 citation, 1 intro |
+| The Bear S1E8 (repeat) | Failed | 22.8 | 0 | 2 | 0/0 | 4 support, 1 intro |
 
 ### Follow-up after smaller evidence packets and alias handling
 
-| Request | Result | Cost | Seconds | Note calls | Repairs | Overturned / escalated | Final reasons |
-|---|---|---:|---:|---:|---:|---:|---|
-| Breaking Bad S4E10 | Incomplete | $0.05611500 | 24.9 | 0 | 0 | 0/0 | 1 output |
-| Breaking Bad S5E8 (30s) | Failed | $0.06921661 | 19.3 | 0 | 2 | 0/0 | 4 support, 2 citation, 1 intro, 1 length |
-| The Bear S1E8 | Failed | $0.29119670 | 74.6 | 0 | 2 | 26/34 | 1 citation |
-| Severance S2E7 | Stopped | $0.04030859 | 22.4 | 0 | 0 | 0/0 | 1 budget |
+| Request | Result | Seconds | Note calls | Repairs | Overturned / escalated | Final reasons |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Breaking Bad S4E10 | Incomplete | 24.9 | 0 | 0 | 0/0 | 1 output |
+| Breaking Bad S5E8 (30s) | Failed | 19.3 | 0 | 2 | 0/0 | 4 support, 2 citation, 1 intro, 1 length |
+| The Bear S1E8 | Failed | 74.6 | 0 | 2 | 26/34 | 1 citation |
+| Severance S2E7 | Stopped | 22.4 | 0 | 0 | 0/0 | 1 budget |
 
-The follow-up stopped during Severance. Baby Reindeer, Watchmen and the Bear repeat were not attempted again. The first Bear attempt in this follow-up had one final rejection. Its line about Richie giving Carmy the letter included an extra role and a second episode citation. The checker returned no supporting ID from that second episode. Sonnet alone cost $0.22484450 on this request, more than the delivery target.
+The follow-up stopped during Severance. Baby Reindeer, Watchmen and the Bear repeat were not attempted again. The first Bear attempt in this follow-up had one final rejection. Its line about Richie giving Carmy the letter included an extra role and a second episode citation. The checker returned no supporting ID from that second episode.
 
-## Cost reconciliation
+## Run totals
 
-| Group | Paid USD | Overturned / escalated |
-|---|---:|---:|
-| Both replays | $0.114687495 | 1/10 |
-| Bear pilot | $0.090740345 | 0/0 |
-| Full seven | $1.138183875 | 4/7 |
-| Partial follow-up | $0.456836895 | 26/34 |
-| Total | $1.800448610 | 31/51 |
+| Group | Overturned / escalated |
+| --- | ---: |
+| Both replays | 1/10 |
+| Bear pilot | 0/0 |
+| Full seven | 4/7 |
+| Partial follow-up | 26/34 |
+| Total | 31/51 |
 
-The local $2 ledger reconciles to all recorded Anthropic charges with no outstanding holds. Each request reserves its conservative maximum before sending. The next reservation would have exceeded the cap. No further model calls were made. Totals exclude earlier tasks.
+The run stopped before its next request would have exceeded the cap. Totals exclude earlier tasks.
 
 ## Scope and remaining risk
 

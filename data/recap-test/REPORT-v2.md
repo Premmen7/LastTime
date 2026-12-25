@@ -2,13 +2,13 @@
 
 **Use v2 Sonnet for verification and Haiku for generation.** It caught all seven errors, accepted all seven true controls and covered every stop episode. It was the least expensive checker to pass all three tests.
 
-| Checker | Supported draft sentences | Removed | Stop covered | Errors caught | True controls kept | USD / 1,000 recaps |
-|---|---:|---:|---:|---:|---:|---:|
-| v1 Haiku | 97.5% (119/122) | 17 | 16/20 | 5/7 | 7/7 | $3.51 |
-| v2 Haiku | 90.2% (110/122) | 12 | 20/20 | 6/7 | 7/7 | $3.65 |
-| v2 Sonnet | 96.7% (118/122) | 4 | 20/20 | 7/7 | 7/7 | $23.71 |
+| Checker | Supported draft sentences | Removed | Stop covered | Errors caught | True controls kept |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v1 Haiku | 97.5% (119/122) | 17 | 16/20 | 5/7 | 7/7 |
+| v2 Haiku | 90.2% (110/122) | 12 | 20/20 | 6/7 | 7/7 |
+| v2 Sonnet | 96.7% (118/122) | 4 | 20/20 | 7/7 | 7/7 |
 
-Sonnet costs $20.06 more per 1,000 recaps than v2 Haiku. The most consequential difference was the Shōgun death. Haiku attributed the fatal injury to the wrong person when resolving “the former.” Sonnet correctly distinguished the two people.
+The most consequential difference was the Shōgun death. Haiku attributed the fatal injury to the wrong person when resolving “the former.” Sonnet correctly distinguished the two people.
 
 ## What changed
 
@@ -37,11 +37,9 @@ The first two statements are the exact errors from the first live run. Five more
 | Wrong loan amount | The Bear S1E2 | Caught | Caught | Caught |
 | Wrong outcome | Shōgun (2024) S1E1 | Caught | Caught | Caught |
 
-## Cost and limits
+## Limits
 
-The v2 run cost $0.601357 USD, including $0.082935 for the separate error tests. Per-1,000 estimates include generation, checking and any repair for that option. Shared generations are counted in each standalone estimate and only once in actual spend. Test probes are excluded from the estimates.
-
-Costs use returned token counts and standard [Haiku](https://www.anthropic.com/claude/haiku) and [Sonnet](https://www.anthropic.com/claude-sonnet-5-5) rates. The comparison covers five shows and seven targeted errors. A passing result cannot establish spoiler safety or general accuracy.
+The comparison covers five shows and seven targeted errors. A passing result cannot establish spoiler safety or general accuracy.
 
 ## Results by stop
 

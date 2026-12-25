@@ -10,7 +10,7 @@ Spoiler-safe recaps through the last episode, or the last film in a series, that
 - Never raise the daily and monthly spending caps (`LASTTIME_DAILY_USD`, `LASTTIME_MONTHLY_USD`) without the owner's approval. The defaults are in `src/lib/usage.ts`.
 - `LASTTIME_CONTACT` is the GitHub issues URL (https://github.com/Premmen7/LastTime/issues). It is sent in the User-Agent to Wikipedia and the other source APIs. Never put an email there.
 - Don't change the About page (`src/app/about/page.tsx`). It says what we store, so new features must stay within what it already says.
-- Never commit API keys, `.env` files or private data. `data/recap-test/*.json` and `data/audit/*.json` are ignored on purpose: they contain licensed source text.
+- Never commit API keys, `.env` files or private data. That includes spending: `verify.ts` and `compare.ts` write test costs into their reports, so take those out before committing. `data/recap-test/*.json` and `data/audit/*.json` are ignored on purpose: they contain licensed source text.
 
 ## Commands
 

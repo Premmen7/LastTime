@@ -1,6 +1,6 @@
 # LastTime single-check benchmark
 
-**6 of 7 passed the complete follow-up.** It cost $0.381322, or $0.054475 per attempt and $0.063554 per eligible recap, including the failed attempt. Every follow-up request cost less than $0.12. Nothing was sent to production.
+**6 of 7 passed the complete follow-up.** Nothing was sent to production.
 
 Here, pass means the local publishing path returned a recap. Failure means the site would show “A full recap isn't available for this episode yet”. No hand edits or overrides were made. These pages contain plot spoilers through each stated stop.
 
@@ -8,17 +8,15 @@ Here, pass means the local publishing path returned a recap. Failure means the s
 
 The latest results combine four unchanged follow-up requests with three targeted ending retests. The separately measured batches are below. All 84 surviving sentences matched their final positive verdicts and note IDs exactly. Each season is present, closing citations refer only to the stop and no episode tag goes past it. A positive verdict establishes agreement with the checked notes, subject to model error. It cannot guarantee the notes are accurate.
 
-| Request | Result | USD | Notes USD | Time | Checks | Dropped |
-|---|---|---:|---:|---:|---:|---:|
-| The Bear S1E8 | Pass | $0.050098 | $0.000000 | 17.5s | 2 | 1 |
-| Breaking Bad S4E10 | Pass | $0.049104 | $0.001802 | 17.7s | 1 | 0 |
-| Breaking Bad S5E8 (30 seconds) | No supported paragraph for season 2 | $0.052250 | $0.005321 | 18.2s | 2 | 1 |
-| Severance S2E7 | Pass | $0.062606 | $0.000461 | 23.1s | 2 | 1 |
-| Baby Reindeer S1E7 | Pass | $0.049970 | $0.000261 | 18.2s | 2 | 3 |
-| Watchmen S1E9 | Pass | $0.054850 | $0.000271 | 18.2s | 2 | 2 |
-| The Bear S1E8 (repeat) | Pass | $0.043785 | $0.000000 | 19.4s | 2 | 0 |
-
-6/7 eligible. $0.362663 total, $0.051809 per attempt and $0.060444 per eligible recap, including failures.
+| Request | Result | Time | Checks | Dropped |
+| --- | --- | ---: | ---: | ---: |
+| The Bear S1E8 | Pass | 17.5s | 2 | 1 |
+| Breaking Bad S4E10 | Pass | 17.7s | 1 | 0 |
+| Breaking Bad S5E8 (30 seconds) | No supported paragraph for season 2 | 18.2s | 2 | 1 |
+| Severance S2E7 | Pass | 23.1s | 2 | 1 |
+| Baby Reindeer S1E7 | Pass | 18.2s | 2 | 3 |
+| Watchmen S1E9 | Pass | 18.2s | 2 | 2 |
+| The Bear S1E8 (repeat) | Pass | 19.4s | 2 | 0 |
 
 Three lines were removed for negative verdicts and five for length. The only unavailable request was Breaking Bad S5E8. The checker treated remission as full remission and removed the only Season 2 sentence. The primary source explicitly calls it remission in S2E9.15. The checker flag still controls publication.
 
@@ -28,17 +26,17 @@ Sonnet reviews the whole draft in one call, reading only the referenced checked 
 
 The first Watchmen attempt exposed a note that converted a possible transfer of powers into a certainty. The extraction and source-check instructions for uncertain endings now distinguish visible events from possible outcomes. If the checked notes omit the primary source's last eligible sentence, a separately cached closing note is requested from up to six filtered lines and checked at the note stage. The recap checker still sees notes only.
 
-## Cost and verification
+## Verification
 
-| Stage | Eligible | Spend | Per attempt | Per eligible result |
-|---|---:|---:|---:|---:|
-| Saved-draft replay | 12/15 | $0.145737 | $0.009716 | $0.012145 |
-| First generation batch | 6/7 | $0.559388 | $0.079913 | $0.093231 |
-| Full follow-up | 6/7 | $0.381322 | $0.054475 | $0.063554 |
-| Targeted ending retests | 3/3 | $0.167425 | $0.055808 | $0.055808 |
-| All generation, including retries and failures | 15/17 | $1.108135 | $0.065184 | $0.073876 |
+| Stage | Eligible |
+| --- | ---: |
+| Saved-draft replay | 12/15 |
+| First generation batch | 6/7 |
+| Full follow-up | 6/7 |
+| Targeted ending retests | 3/3 |
+| All generation, including retries and failures | 15/17 |
 
-Total spend across replays and generation was **$1.25387256 of $1.50**. The guard recorded zero outstanding reservations. Individual charges match the ledger. The first Breaking Bad S4E10 attempt exceeded the per-attempt target at $0.148994 including about $0.0791 of note extraction and checking. Prompt caching was enabled on the checked notes. Across all checker calls the API reported 2,921 input tokens read from cache. Changed note selections frequently missed the cache.
+Prompt caching was enabled on the checked notes. Across all checker calls the API reported 2,921 input tokens read from cache. Changed note selections frequently missed the cache.
 
 Local checks passed. `npm run check` ran lint, typecheck and 73 tests. `npm run test:db` passed the rolled-back Supabase integration test, including reuse of the separately checked closing note. `npm run build` passed.
 
@@ -68,7 +66,7 @@ The only permitted operation in this phase was one Sonnet check followed by remo
 
 Each bracket lists the episode citations and the checked note numbers used by the sentence. Note numbers are local to that draft. The wording below comes directly from the generation records.
 
-### The Bear S1E8 · $0.050098
+### The Bear S1E8
 
 **Premise**
 
@@ -87,7 +85,7 @@ Carmy's crew cleans up, Marcus returns and Carmy apologizes. [S1E8 · notes 77] 
 - Line 10 · Sydney leaves the pre-order option on, leaving hundreds of orders due, and she quits before opening while Carmy storms out in defeat.
   Note 64 says staff learn pre-order was left on, not that Sydney did so in the sense stated; actually it does say Sydney left it on. Orders due fine. Quits before opening supported. (notes 64, 66)
 
-### Breaking Bad S4E10 · $0.049104
+### Breaking Bad S4E10
 
 **Premise**
 
@@ -115,7 +113,7 @@ Gus collapses but tells the staff the bosses are dead, and Jesse kills Salamanca
 
 No sentences dropped.
 
-### Breaking Bad S5E8 (30 seconds) · $0.052250
+### Breaking Bad S5E8 (30 seconds)
 
 Unavailable. No supported paragraph for season 2. No recap published.
 
@@ -124,7 +122,7 @@ Unavailable. No supported paragraph for season 2. No recap published.
 - Line 3 · Walt learns his cancer is in remission, and he watches Jane choke on vomit and lets her die.
   Note 155 says 80% tumor reduction, not full remission as the line implies; the line omits that and overstates. (notes 155, 187)
 
-### Severance S2E7 · $0.062606
+### Severance S2E7
 
 **Premise**
 
@@ -147,7 +145,7 @@ Mark finally reawakens, still recalling memories of Gemma. [S2E7 · notes 166]
 - Line 17 · Gemma knocks Mauer out with a chair, steals his key card, escapes to the exports hall, and is returned to the testing floor where she breaks down in tears.
   Note 165 says she knocks him out after Mauer says Mark remarried; the line also changes who is knocked out. (notes 165)
 
-### Baby Reindeer S1E7 · $0.049970
+### Baby Reindeer S1E7
 
 **Premise**
 
@@ -170,7 +168,7 @@ Donny quits comedy and moves back into Liz's house at Keeley's urging. [S1E7 · 
 - Line 5 · Donny secretly dates the therapist Teri under the name Tony, then abandons her on the Underground when she asks him to kiss her in public.
   Length trim (notes 9, 14)
 
-### Watchmen S1E9 · $0.054850
+### Watchmen S1E9
 
 **Premise**
 
@@ -191,7 +189,7 @@ Angela's foot touches the water as she prepares to walk across her pool after ea
 - Line 4 · In the present, Angela Abar, as Sister Night, brings a suspected Kavalry member to Wade Tillman, who helps locate a farm base, but the police assault leaves no leads.
   Length trim (notes 5)
 
-### The Bear S1E8 (repeat) · $0.043785
+### The Bear S1E8 (repeat)
 
 **Premise**
 

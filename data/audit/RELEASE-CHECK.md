@@ -6,21 +6,21 @@ Full text below contains spoilers through the named episodes. The Baby Reindeer 
 
 ## Results
 
-| Stop | Detailed review | Cost | Dropped | 30-second review | Cost | Dropped |
-|---|---|---:|---:|---|---:|---:|
-| The Bear S1E8 | Pass | $0.043507 | 0 | Pass | $0.022815 | 0 |
-| Breaking Bad S4E10 | Fail: timing, event order and disclosure | $0.101099 | 1 | Pass | $0.021720 | 0 |
-| Breaking Bad S5E8 | Fail: timing and disclosure | $0.086621 | 2 | Pass | $0.026435 | 0 |
-| Severance S2E7 | Pass | $0.080163 | 2 | Pass | $0.020563 | 0 |
-| Baby Reindeer S1E7 | Fail: cause and event order | $0.046250 | 3 | Pass | $0.021995 | 0 |
-| Watchmen S1E9 | Fail: reversed roles | $0.075659 | 3 | Pass | $0.017871 | 0 |
-| The Bear S1E8 (repeat) | Pass | $0.036304 | 0 | Pass | $0.024244 | 1 |
+| Stop | Detailed review | Dropped | 30-second review | Dropped |
+| --- | --- | ---: | --- | ---: |
+| The Bear S1E8 | Pass | 0 | Pass | 0 |
+| Breaking Bad S4E10 | Fail: timing, event order and disclosure | 1 | Pass | 0 |
+| Breaking Bad S5E8 | Fail: timing and disclosure | 2 | Pass | 0 |
+| Severance S2E7 | Pass | 2 | Pass | 0 |
+| Baby Reindeer S1E7 | Fail: cause and event order | 3 | Pass | 0 |
+| Watchmen S1E9 | Fail: reversed roles | 3 | Pass | 0 |
+| The Bear S1E8 (repeat) | Pass | 0 | Pass | 1 |
 
 Pass in the table means the final automated verdicts were positive and I found no definite contradiction in the source checks performed. I checked each retained line against its recorded final verdict, note IDs and episode boundaries. The additional comparison of claims with the original passages was a spot check. A passing result is not a guarantee of factual accuracy.
 
-Detailed cost $0.46960270 and 30-second cost $0.15564160. The total was **$0.62524430 of $1.50**. The local guard had no unsettled holds. The Detailed runs removed eight unsupported lines and three for length. The 30-second runs removed one for length. All 212 retained sentences had a positive final verdict. All episode tags matched the underlying note references through the requested stop.
+The local guard had no unsettled holds. The Detailed runs removed eight unsupported lines and three for length. The 30-second runs removed one for length. All 212 retained sentences had a positive final verdict. All episode tags matched the underlying note references through the requested stop.
 
-The Bear was freshly written and reviewed twice at each length. All runs used cached episode notes. On the repeat, Detailed cost $0.03630390 and 30-second cost $0.02424350. No finished recap was read from the site's production cache. No benchmark output was published.
+The Bear was freshly written and reviewed twice at each length. All runs used cached episode notes. No finished recap was read from the site's production cache. No benchmark output was published.
 
 ## Why the release failed
 
@@ -46,19 +46,17 @@ The release condition failed. No migration, production monthly totals query, com
 
 The table records the automated verdict before the additional source review. The release decision above takes precedence.
 
-| Request | Result | USD | Notes USD | Time | Checks | Dropped |
-|---|---|---:|---:|---:|---:|---:|
-| The Bear S1E8 | Pass | $0.043507 | $0.000000 | 16.1s | 1 | 0 |
-| Breaking Bad S4E10 | Pass | $0.101099 | $0.000000 | 26.8s | 2 | 1 |
-| Breaking Bad S5E8 | Pass | $0.086621 | $0.000000 | 27.3s | 2 | 2 |
-| Severance S2E7 | Pass | $0.080163 | $0.000000 | 23.8s | 2 | 2 |
-| Baby Reindeer S1E7 | Pass | $0.046250 | $0.000000 | 15.1s | 1 | 3 |
-| Watchmen S1E9 | Pass | $0.075659 | $0.000000 | 25.8s | 2 | 3 |
-| The Bear S1E8 (repeat) | Pass | $0.036304 | $0.000000 | 17.1s | 1 | 0 |
+| Request | Result | Time | Checks | Dropped |
+| --- | --- | ---: | ---: | ---: |
+| The Bear S1E8 | Pass | 16.1s | 1 | 0 |
+| Breaking Bad S4E10 | Pass | 26.8s | 2 | 1 |
+| Breaking Bad S5E8 | Pass | 27.3s | 2 | 2 |
+| Severance S2E7 | Pass | 23.8s | 2 | 2 |
+| Baby Reindeer S1E7 | Pass | 15.1s | 1 | 3 |
+| Watchmen S1E9 | Pass | 25.8s | 2 | 3 |
+| The Bear S1E8 (repeat) | Pass | 17.1s | 1 | 0 |
 
-7/7 eligible. $0.469603 total, $0.067086 per attempt and $0.067086 per eligible recap, including failures.
-
-### The Bear S1E8 · $0.043507
+### The Bear S1E8
 
 **Premise**
 
@@ -74,7 +72,7 @@ Marcus returns and Carmy apologizes, and Carmy zones out after a stove fire that
 
 No sentences dropped.
 
-### Breaking Bad S4E10 · $0.101099
+### Breaking Bad S4E10
 
 **Premise**
 
@@ -105,7 +103,7 @@ Gus collapses but tells the staff the bosses are dead, Salamanca shoots Mike, an
 - Line 16 · Skyler tells her attorney that Walt is a meth manufacturer but tearfully declines to divorce or report him.
   Note says attorney advised divorce and reporting; Skyler declined, but not specifically divorce or report him as stated? Ambiguous; declines both is overreach. (notes 225)
 
-### Breaking Bad S5E8 · $0.086621
+### Breaking Bad S5E8
 
 **Premise**
 
@@ -142,7 +140,7 @@ At the pool lunch, Hank finds Gale's inscription in Walt's Leaves of Grass and m
 - Line 13 · Gus slices Victor's throat with the box cutter Gale used, then tells Walt and Jesse to get back to work.
   Note 353 says 'them', not specifically Walt and Jesse. (notes 353)
 
-### Severance S2E7 · $0.080163
+### Severance S2E7
 
 **Premise**
 
@@ -167,7 +165,7 @@ Mauer tells Gemma that Mark has remarried, and Gemma knocks him out with a chair
 - Line 5 · Petey tells Mark that benefactors helped him bypass the implant through reintegration and urges Mark to do the same, but Mark refuses because severance helped him after his wife's death.
   Note says Petey urges reintegration, but 'do the same' fine; Petey explains, supported? Actually 'Petey tells' matches. (notes 25, 26)
 
-### Baby Reindeer S1E7 · $0.046250
+### Baby Reindeer S1E7
 
 **Premise**
 
@@ -190,7 +188,7 @@ Donny quits comedy and, at Keeley's urging, moves back into Liz's house. [S1E7 �
 - Line 5 · Donny receives a Facebook friend request from Martha, searches her, and learns she was previously imprisoned for stalking, yet finds himself strangely flattered.
   Length trim (notes 6)
 
-### Watchmen S1E9 · $0.075659
+### Watchmen S1E9
 
 **Premise**
 
@@ -213,7 +211,7 @@ Veidt was appalled that Trieu had cloned her mother Bian. [S1E9 · notes 83] As 
 - Line 11 · Angela gave the pill bottle to Wade for safekeeping and asked him to have his ex-wife analyze the pills.
   Note 34 says pill bottle and Klan outfit given; omission is fine, but this is accurate. Unsupported detail: none. (notes 34)
 
-### The Bear S1E8 (repeat) · $0.036304
+### The Bear S1E8 (repeat)
 
 **Premise**
 
@@ -231,19 +229,17 @@ No sentences dropped.
 
 ## 30-second
 
-| Request | Result | USD | Notes USD | Time | Checks | Dropped |
-|---|---|---:|---:|---:|---:|---:|
-| The Bear S1E8 | Pass | $0.022815 | $0.000000 | 10.1s | 2 | 0 |
-| Breaking Bad S4E10 | Pass | $0.021720 | $0.000000 | 10.8s | 2 | 0 |
-| Breaking Bad S5E8 | Pass | $0.026435 | $0.000000 | 11.1s | 2 | 0 |
-| Severance S2E7 | Pass | $0.020563 | $0.000000 | 9.2s | 2 | 0 |
-| Baby Reindeer S1E7 | Pass | $0.021995 | $0.000000 | 9.7s | 2 | 0 |
-| Watchmen S1E9 | Pass | $0.017871 | $0.000000 | 8.1s | 2 | 0 |
-| The Bear S1E8 (repeat) | Pass | $0.024244 | $0.000000 | 10.2s | 2 | 1 |
+| Request | Result | Time | Checks | Dropped |
+| --- | --- | ---: | ---: | ---: |
+| The Bear S1E8 | Pass | 10.1s | 2 | 0 |
+| Breaking Bad S4E10 | Pass | 10.8s | 2 | 0 |
+| Breaking Bad S5E8 | Pass | 11.1s | 2 | 0 |
+| Severance S2E7 | Pass | 9.2s | 2 | 0 |
+| Baby Reindeer S1E7 | Pass | 9.7s | 2 | 0 |
+| Watchmen S1E9 | Pass | 8.1s | 2 | 0 |
+| The Bear S1E8 (repeat) | Pass | 10.2s | 2 | 1 |
 
-7/7 eligible. $0.155642 total, $0.022235 per attempt and $0.022235 per eligible recap, including failures.
-
-### The Bear S1E8 · $0.022815
+### The Bear S1E8
 
 **Premise**
 
@@ -259,7 +255,7 @@ Carmy closes The Beef, plans The Bear, and joins the crew to dine. [S1E8 · note
 
 No sentences dropped.
 
-### Breaking Bad S4E10 · $0.021720
+### Breaking Bad S4E10
 
 **Premise**
 
@@ -287,7 +283,7 @@ Jesse drives Gus and Mike out of the compound. [S4E10 · notes 446]
 
 No sentences dropped.
 
-### Breaking Bad S5E8 · $0.026435
+### Breaking Bad S5E8
 
 **Premise**
 
@@ -319,7 +315,7 @@ Hank finds Gale's inscription in Walt's copy of Leaves of Grass, matches the han
 
 No sentences dropped.
 
-### Severance S2E7 · $0.020563
+### Severance S2E7
 
 **Premise**
 
@@ -339,7 +335,7 @@ Mark finally reawakens, still recalling memories of Gemma. [S2E7 · notes 166]
 
 No sentences dropped.
 
-### Baby Reindeer S1E7 · $0.021995
+### Baby Reindeer S1E7
 
 **Premise**
 
@@ -355,7 +351,7 @@ The barman gives Donny a free drink after Donny breaks down in tears at the pub,
 
 No sentences dropped.
 
-### Watchmen S1E9 · $0.017871
+### Watchmen S1E9
 
 **Premise**
 
@@ -371,7 +367,7 @@ Angela's foot touches the water as she prepares to walk across her pool. [S1E9 �
 
 No sentences dropped.
 
-### The Bear S1E8 (repeat) · $0.024244
+### The Bear S1E8 (repeat)
 
 **Premise**
 

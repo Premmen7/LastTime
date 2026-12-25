@@ -8,7 +8,7 @@ Standard passed 6 of 7 requests, Detailed 5 of 7 and 30-second 7 of 7. The relea
 
 Watchmen Standard and both attempts at The Bear Detailed stopped at the prose guard before review. The guard reports unsafe or missing prose. It did not retain the rejected drafts, so the exact trigger is unknown. No rejected text was published. Detailed therefore has no cached repeat for The Bear. The other two repeats returned identical responses via the real save and read functions inside rolled-back database transactions. No test document was published to the live cache.
 
-The 21 requests cost $0.7470653, including the three failures. The earlier [release check](RELEASE-CHECK.md) cost $0.6252443. Combined testing cost $1.3723096 of $1.50. No open reservations remain in either release ledger. All episode notes were cached. These local charges are separate from the website's monthly cost table.
+All episode notes were cached.
 
 ## Review method
 
@@ -22,19 +22,17 @@ Lint, TypeScript, 82 tests, a rolled-back Supabase integration test and the prod
 
 ## Standard
 
-| Request | Result | USD | Notes USD | Time | Checks | Dropped |
-|---|---|---:|---:|---:|---:|---:|
-| The Bear S1E8 | Pass | $0.052446 | $0.000000 | 17.5s | 2 | 9 |
-| Breaking Bad S4E10 | Pass | $0.052183 | $0.000000 | 15.5s | 2 | 3 |
-| Breaking Bad S5E8 | Pass | $0.061277 | $0.000000 | 16.4s | 2 | 4 |
-| Severance S2E7 | Pass | $0.062049 | $0.000000 | 16.9s | 2 | 7 |
-| Baby Reindeer S1E7 | Pass | $0.059618 | $0.000000 | 21.5s | 2 | 9 |
-| Watchmen S1E9 | Unsafe or missing prose | $0.020394 | $0.000000 | 8.3s | 0 | 0 |
-| The Bear S1E8 (repeat) | Pass (cache) | $0.000000 | $0.000000 | 0.1s | 0 | 9 |
+| Request | Result | Time | Checks | Dropped |
+| --- | --- | ---: | ---: | ---: |
+| The Bear S1E8 | Pass | 17.5s | 2 | 9 |
+| Breaking Bad S4E10 | Pass | 15.5s | 2 | 3 |
+| Breaking Bad S5E8 | Pass | 16.4s | 2 | 4 |
+| Severance S2E7 | Pass | 16.9s | 2 | 7 |
+| Baby Reindeer S1E7 | Pass | 21.5s | 2 | 9 |
+| Watchmen S1E9 | Unsafe or missing prose | 8.3s | 0 | 0 |
+| The Bear S1E8 (repeat) | Pass (cache) | 0.1s | 0 | 9 |
 
-6/7 eligible. $0.307966 total, $0.043995 per attempt and $0.051328 per eligible recap, including failures.
-
-### The Bear S1E8 · $0.052446
+### The Bear S1E8
 
 **Premise**
 
@@ -69,7 +67,7 @@ Marcus returns to The Beef and accepts Carmy's apology for his behavior. [S1E8 �
 - Line 20 · During a bachelor party at the closed shop a fight breaks out, and Richie punches one of the men, who loses consciousness and goes to intensive care, so Richie is arrested with a possible manslaughter charge if the man does not survive.
   Note 75 says closed for party, but fight not stated at the closed shop; also party location unclear (notes 75, 76)
 
-### Breaking Bad S4E10 · $0.052183
+### Breaking Bad S4E10
 
 **Premise**
 
@@ -104,7 +102,7 @@ Gus, his body failing, tells the surviving henchmen that Eladio and his men are 
 - Line 11 · Skyler takes Holly and flees the house after Walt angrily implies that he killed Gale.
   Length trim (notes 403)
 
-### Breaking Bad S5E8 · $0.061277
+### Breaking Bad S5E8
 
 **Premise**
 
@@ -145,7 +143,7 @@ Hank finds Walt's copy of Leaves of Grass in the bathroom, with a handwritten no
 - Line 14 · Walt counters Declan's offer to buy the methylamine by proposing to sell his meth through Declan's network for a share of the business and a one-time payment to Mike.
   Length trim (notes 547)
 
-### Severance S2E7 · $0.062049
+### Severance S2E7
 
 **Premise**
 
@@ -180,7 +178,7 @@ Gemma knocks Mauer unconscious with a chair after he tells her Mark has remarrie
 - Line 18 · Gemma lives as a patient on Lumon's testing floor, where Dr. Mauer engineers unpleasant experiences for her separate innies.
   Note says innies endure experiences, not that they are Gemma's, and Mauer usually engineers. (notes 164)
 
-### Baby Reindeer S1E7 · $0.059618
+### Baby Reindeer S1E7
 
 **Premise**
 
@@ -215,13 +213,13 @@ Donny quits comedy and, at Keeley's urging, moves back into Liz's house. [S1E7 �
 - Line 17 · At the competition finals, Donny abandons his act and breaks down on stage, confessing his guilt, shame and self-hatred before leaving the theatre.
   'Finals' unsupported; note says competition without finals specified (notes 55)
 
-### Watchmen S1E9 · $0.020394
+### Watchmen S1E9
 
 Unavailable. Unsafe or missing prose. No recap published.
 
 The prose guard rejected the draft before sentence review. No individual lines were removed.
 
-### The Bear S1E8 (repeat) · $0.000000
+### The Bear S1E8 (repeat)
 
 **Premise**
 
@@ -258,25 +256,23 @@ Marcus returns to The Beef and accepts Carmy's apology for his behavior. [S1E8 �
 
 ## Detailed
 
-| Request | Result | USD | Notes USD | Time | Checks | Dropped |
-|---|---|---:|---:|---:|---:|---:|
-| The Bear S1E8 | Unsafe or missing prose | $0.022066 | $0.000000 | 12.3s | 0 | 0 |
-| Breaking Bad S4E10 | Pass | $0.054027 | $0.000000 | 20.5s | 2 | 4 |
-| Breaking Bad S5E8 | Pass | $0.056080 | $0.000000 | 17.4s | 2 | 2 |
-| Severance S2E7 | Pass | $0.059132 | $0.000000 | 20.6s | 2 | 4 |
-| Baby Reindeer S1E7 | Pass | $0.074982 | $0.000000 | 27.9s | 2 | 6 |
-| Watchmen S1E9 | Pass | $0.065290 | $0.000000 | 21.5s | 2 | 3 |
-| The Bear S1E8 (repeat) | Unsafe or missing prose | $0.019186 | $0.000000 | 10.5s | 0 | 0 |
+| Request | Result | Time | Checks | Dropped |
+| --- | --- | ---: | ---: | ---: |
+| The Bear S1E8 | Unsafe or missing prose | 12.3s | 0 | 0 |
+| Breaking Bad S4E10 | Pass | 20.5s | 2 | 4 |
+| Breaking Bad S5E8 | Pass | 17.4s | 2 | 2 |
+| Severance S2E7 | Pass | 20.6s | 2 | 4 |
+| Baby Reindeer S1E7 | Pass | 27.9s | 2 | 6 |
+| Watchmen S1E9 | Pass | 21.5s | 2 | 3 |
+| The Bear S1E8 (repeat) | Unsafe or missing prose | 10.5s | 0 | 0 |
 
-5/7 eligible. $0.350763 total, $0.050109 per attempt and $0.070153 per eligible recap, including failures.
-
-### The Bear S1E8 · $0.022066
+### The Bear S1E8
 
 Unavailable. Unsafe or missing prose. No recap published.
 
 The prose guard rejected the draft before sentence review. No individual lines were removed.
 
-### Breaking Bad S4E10 · $0.054027
+### Breaking Bad S4E10
 
 **Premise**
 
@@ -313,7 +309,7 @@ Gus's body begins failing as he tells the surviving henchmen that Eladio and his
 - Line 10 · Walt also tells a pair of copycat dealers using an RV to stay out of his territory, and they drive away frightened.
   No distinct support from cited episode S2E12 (notes 187, 166)
 
-### Breaking Bad S5E8 · $0.056080
+### Breaking Bad S5E8
 
 **Premise**
 
@@ -350,7 +346,7 @@ Hank finds Walt's copy of Leaves of Grass in the bathroom with a handwritten not
 - Line 6 · Jesse later rents an apartment from Jane Margolis, who manages the property and lives next door.
   Note does not say Jesse; says 'he' rents, antecedent unclear in this note. (notes 116)
 
-### Severance S2E7 · $0.059132
+### Severance S2E7
 
 **Premise**
 
@@ -379,7 +375,7 @@ Gemma knocks Mauer unconscious with a chair after he suggests she may have moved
 - Line 25 · Milchick has the Glasgow block removed, which restores Helena to Helly, then tells Irving he is to be terminated and calls for his deactivation, ending Irving's innie life.
   Note says Milchick radios request; 'has removed' fine, but Irving's termination order omitted? Deactivation called shortly after walking; mostly supported. (notes 137)
 
-### Baby Reindeer S1E7 · $0.074982
+### Baby Reindeer S1E7
 
 **Premise**
 
@@ -408,7 +404,7 @@ Donny quits comedy and, at Keeley's urging, moves back into Liz's house. [S1E7 �
 - Line 39 · Donny breaks down in tears and orders a drink, realises he has forgotten his wallet, and the sympathetic barman gives him the drink for free, mirroring his first encounter with Martha.
   Note does not say mirroring is of Martha's first encounter with Donny as stated (notes 66)
 
-### Watchmen S1E9 · $0.065290
+### Watchmen S1E9
 
 **Premise**
 
@@ -431,7 +427,7 @@ Trieu revived Veidt with an hour left before the Millennium Clock activated, and
 - Line 10 · After finding Angela's smashed car, Angela secretly pocketed a pill bottle belonging to Will and later gave it to Wade with the Ku Klux Klan outfit from Judd's closet, asking him to have the pills analyzed.
   Note 33 says Laurie found next to smashed car, not Angela finding it; also 'after finding' wording misattributes. (notes 33, 34)
 
-### The Bear S1E8 (repeat) · $0.019186
+### The Bear S1E8 (repeat)
 
 Unavailable. Unsafe or missing prose. No recap published.
 
@@ -439,19 +435,17 @@ The prose guard rejected the draft before sentence review. No individual lines w
 
 ## 30-second
 
-| Request | Result | USD | Notes USD | Time | Checks | Dropped |
-|---|---|---:|---:|---:|---:|---:|
-| The Bear S1E8 | Pass | $0.024655 | $0.000000 | 8.7s | 2 | 2 |
-| Breaking Bad S4E10 | Pass | $0.010901 | $0.000000 | 5.0s | 1 | 0 |
-| Breaking Bad S5E8 | Pass | $0.020026 | $0.000000 | 8.7s | 2 | 1 |
-| Severance S2E7 | Pass | $0.008544 | $0.000000 | 3.8s | 1 | 0 |
-| Baby Reindeer S1E7 | Pass | $0.009386 | $0.000000 | 4.0s | 1 | 0 |
-| Watchmen S1E9 | Pass | $0.014825 | $0.000000 | 8.0s | 2 | 2 |
-| The Bear S1E8 (repeat) | Pass (cache) | $0.000000 | $0.000000 | 0.1s | 0 | 2 |
+| Request | Result | Time | Checks | Dropped |
+| --- | --- | ---: | ---: | ---: |
+| The Bear S1E8 | Pass | 8.7s | 2 | 2 |
+| Breaking Bad S4E10 | Pass | 5.0s | 1 | 0 |
+| Breaking Bad S5E8 | Pass | 8.7s | 2 | 1 |
+| Severance S2E7 | Pass | 3.8s | 1 | 0 |
+| Baby Reindeer S1E7 | Pass | 4.0s | 1 | 0 |
+| Watchmen S1E9 | Pass | 8.0s | 2 | 2 |
+| The Bear S1E8 (repeat) | Pass (cache) | 0.1s | 0 | 2 |
 
-7/7 eligible. $0.088336 total, $0.012619 per attempt and $0.012619 per eligible recap, including failures.
-
-### The Bear S1E8 · $0.024655
+### The Bear S1E8
 
 **Premise**
 
@@ -472,7 +466,7 @@ Carmy announces The Beef will close so he can open The Bear, then joins the crew
 - Line 4 · Sydney quits just before opening, blaming Carmy for the chaos.
   Length trim (notes 66)
 
-### Breaking Bad S4E10 · $0.010901
+### Breaking Bad S4E10
 
 **Premise**
 
@@ -500,7 +494,7 @@ Jesse then drives Mike and Gus away as the three flee the premises. [S4E10 · no
 
 No sentences dropped.
 
-### Breaking Bad S5E8 · $0.020026
+### Breaking Bad S5E8
 
 **Premise**
 
@@ -535,7 +529,7 @@ Hank sees that the handwriting matches and realizes that Walter is Heisenberg. [
 - Line 6 · Walt tries to apologize to Mike, and Mike tells him to "Shut the fuck up, and let me die in peace" before he succumbs to his wound a few seconds later.
   Length trim (notes 554)
 
-### Severance S2E7 · $0.008544
+### Severance S2E7
 
 **Premise**
 
@@ -555,7 +549,7 @@ Mark finally reawakens, still recalling memories of Gemma. [S2E7 · notes 166]
 
 No sentences dropped.
 
-### Baby Reindeer S1E7 · $0.009386
+### Baby Reindeer S1E7
 
 **Premise**
 
@@ -571,7 +565,7 @@ Donny breaks down in tears at a bar, forgets his wallet, and the barman gives hi
 
 No sentences dropped.
 
-### Watchmen S1E9 · $0.014825
+### Watchmen S1E9
 
 **Premise**
 
@@ -592,7 +586,7 @@ Angela eats an unbroken egg beside her pool and steps toward the water, and the 
 - Line 3 · In the near present, Will is shown to be responsible for Judd's death, using a modified film projector to hypnotize Judd into hanging himself because he believed Judd was part of Cyclops.
   Note says Will believes Judd is part of Cyclops? Ambiguous: 'Judd' belief attributed; line says Will believed, note's 'believing' subject unclear. (notes 55)
 
-### The Bear S1E8 (repeat) · $0.000000
+### The Bear S1E8 (repeat)
 
 **Premise**
 

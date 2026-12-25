@@ -2,35 +2,31 @@
 
 All 11 samples include plot details through the stop in their heading. Later sections may go further in the same series. Wikipedia and Fandom source links may reveal later events.
 
-## Time and cost
+## Time
 
-Times measure the generator with saved notes, including note lookup, writing, review and any correction. Costs use the recorded token counts. The table covers the final saved runs. Extra attempts and one-time notes are accounted for separately.
+Times measure the generator with saved notes, including note lookup, writing, review and any correction. The table covers the final saved runs.
 
-| Show and stop | Length | Words | Time | API cost |
-| --- | --- | ---: | ---: | ---: |
-| The Bear S1E8 | 30-second | 88 | 32.48 s | $0.070793 |
-| The Bear S1E8 | Standard | 253 | 22.25 s | $0.040899 |
-| The Bear S1E8 | Detailed | 455 | 22.37 s | $0.062785 |
-| Breaking Bad S2E2 | 30-second | 83 | 17.93 s | $0.042366 |
-| Breaking Bad S2E2 | Standard | 259 | 21.59 s | $0.068214 |
-| Breaking Bad S2E2 | Detailed | 375 | 24.08 s | $0.055540 |
-| Breaking Bad S4E10 | 30-second | 76 | 30.14 s | $0.051181 |
-| Breaking Bad S4E10 | Standard | 254 | 47.86 s | $0.075235 |
-| Breaking Bad S4E10 | Detailed | 459 | 76.05 s | $0.111853 |
-| Breaking Bad S5E8 | 30-second | 88 | 32.33 s | $0.063312 |
-| Severance S2E7 | Standard | 251 | 44.89 s | $0.083516 |
-
-The saved runs cost **$0.725694**. 8 of 11 met both targets of $0.10 and 40 seconds. Other attempts during development, including rejected drafts and replaced versions, cost $1.136341.
+| Show and stop | Length | Words | Time |
+| --- | --- | ---: | ---: |
+| The Bear S1E8 | 30-second | 88 | 32.48 s |
+| The Bear S1E8 | Standard | 253 | 22.25 s |
+| The Bear S1E8 | Detailed | 455 | 22.37 s |
+| Breaking Bad S2E2 | 30-second | 83 | 17.93 s |
+| Breaking Bad S2E2 | Standard | 259 | 21.59 s |
+| Breaking Bad S2E2 | Detailed | 375 | 24.08 s |
+| Breaking Bad S4E10 | 30-second | 76 | 30.14 s |
+| Breaking Bad S4E10 | Standard | 254 | 47.86 s |
+| Breaking Bad S4E10 | Detailed | 459 | 76.05 s |
+| Breaking Bad S5E8 | 30-second | 88 | 32.33 s |
+| Severance S2E7 | Standard | 251 | 44.89 s |
 
 ## Episode notes
 
-The Bear · 8 episodes · $0.004438
+The Bear · 8 episodes
 
-Breaking Bad · 54 episodes · $0.017665
+Breaking Bad · 54 episodes
 
-Severance · 16 episodes · $0.005739
-
-One-time notes cost **$0.027842** for 78 saved entries, including retries and the reviewed correction to the interrupted attack in Severance. Total recorded spend for this work was **$1.889877**.
+Severance · 16 episodes
 
 All 159 sentences passed the local stop checks, including the ending citations. All 82 displayed cast entries have descriptions. Claim and continuity review is automated and can miss mistakes.
 
@@ -39,8 +35,6 @@ All 159 sentences passed the local stop checks, including the ending citations. 
 Recaps are AI adaptations of episode summaries from [Wikipedia](https://www.wikipedia.org/) and [Fandom](https://www.fandom.com/), with metadata from [TVmaze](https://www.tvmaze.com/). [Credits and licenses](https://lasttime-phi.vercel.app/credits).
 
 ## The Bear S1E8 / 30-second
-
-88 words · 32.48 s · $0.070793
 
 Chef Carmy returns to run his late brother Michael's failing Chicago restaurant. Carmy hires chef Sydney, but Richie, Michael's best friend, and the staff resist. Carmy promises to repay Michael's $300,000 debt to family friend Cicero. A lunch-rush disaster makes Sydney and baker Marcus quit after Carmy's outburst. Richie is charged with aggravated assault after a bachelor-party fight. Carmy apologizes, Sydney and Marcus return, and Michael's letter leads him to cash hidden in tomato cans.
 
@@ -51,8 +45,6 @@ Carmy hangs a sign: The Beef is closed, and The Bear is coming.
 Sources · [S1E1](https://en.wikipedia.org/wiki/The_Bear_season_1#ep1) · [S1E2](https://en.wikipedia.org/wiki/The_Bear_season_1#ep2) · [S1E3](https://en.wikipedia.org/wiki/The_Bear_season_1#ep3) · [S1E7](https://en.wikipedia.org/wiki/The_Bear_season_1#ep7) · [S1E8](https://en.wikipedia.org/wiki/The_Bear_season_1#ep8)
 
 ## The Bear S1E8 / Standard
-
-253 words · 22.25 s · $0.040899
 
 Chef Carmy returns to Chicago to run The Beef, the rundown sandwich shop left by his late brother Michael, who died by suicide.
 
@@ -68,8 +60,6 @@ Sources · [S1E1](https://en.wikipedia.org/wiki/The_Bear_season_1#ep1) · [S1E2]
 
 ## The Bear S1E8 / Detailed
 
-455 words · 22.37 s · $0.062785
-
 Carmy Berzatto, a James Beard Award-winning chef, returns to Chicago to manage The Original Beef of Chicagoland, the rundown River North restaurant owned by his late brother Michael, who died by suicide.
 
 ### Season 1
@@ -84,8 +74,6 @@ Sources · [S1E1](https://en.wikipedia.org/wiki/The_Bear_season_1#ep1) · [S1E2]
 
 ## Breaking Bad S2E2 / 30-second
 
-83 words · 17.93 s · $0.042366
-
 Walt is a cancer-stricken chemistry teacher who cooks meth with his former student Jesse. Walt fears Tuco and plans to poison him with ricin. Tuco then takes Walt and Jesse at gunpoint to a desert hideout, where several attempts to make him ingest the ricin fail. Jesse shoots Tuco and escapes, and Hank, who tracked Jesse's car after Skyler enlisted his help, kills Tuco in self-defense.
 
 ### Where you left off
@@ -95,8 +83,6 @@ Walt and Jesse see Hank from a distance, bury the gun and run off into the deser
 Sources · [S1E1](https://en.wikipedia.org/wiki/Breaking_Bad_season_1#ep1) · [S1E6](https://en.wikipedia.org/wiki/Breaking_Bad_season_1#ep6) · [S2E1](https://en.wikipedia.org/wiki/Breaking_Bad_season_2#ep8) · [S2E2](https://en.wikipedia.org/wiki/Breaking_Bad_season_2#ep9)
 
 ## Breaking Bad S2E2 / Standard
-
-259 words · 21.59 s · $0.068214
 
 Walter White, a high school chemistry teacher dying of lung cancer, starts cooking meth with former student Jesse Pinkman to provide for his family.
 
@@ -116,8 +102,6 @@ Sources · [S1E1](https://en.wikipedia.org/wiki/Breaking_Bad_season_1#ep1) · [S
 
 ## Breaking Bad S2E2 / Detailed
 
-375 words · 24.08 s · $0.055540
-
 Walter White, a high school chemistry teacher with terminal lung cancer, starts cooking meth with former student Jesse Pinkman.
 
 ### Season 1
@@ -136,8 +120,6 @@ Sources · [S1E1](https://en.wikipedia.org/wiki/Breaking_Bad_season_1#ep1) · [S
 
 ## Breaking Bad S4E10 / 30-second
 
-76 words · 30.14 s · $0.051181
-
 Dying chemistry teacher Walt cooks meth with former student Jesse. Walt fears boss Gus will kill him, so he pushes Jesse to poison Gus. Jesse hides a ricin cigarette but decides not to use it, and Walt fights him for it. Gus splits territory with the cartel, and Jesse goes to Mexico to cook.
 
 ### Where you left off
@@ -147,8 +129,6 @@ At Don Eladio's estate, Gus poisons Eladio and his men but is poisoned himself. 
 Sources · [S1E1](https://en.wikipedia.org/wiki/Breaking_Bad_season_1#ep1) · [S2E10](https://en.wikipedia.org/wiki/Breaking_Bad_season_2#ep17) · [S2E11](https://en.wikipedia.org/wiki/Breaking_Bad_season_2#ep18) · [S2E13](https://en.wikipedia.org/wiki/Breaking_Bad_season_2#ep20) · [S4E2](https://en.wikipedia.org/wiki/Breaking_Bad_season_4#ep35) · [S4E7](https://en.wikipedia.org/wiki/Breaking_Bad_season_4#ep40) · [S4E9](https://en.wikipedia.org/wiki/Breaking_Bad_season_4#ep42) · [S4E10](https://en.wikipedia.org/wiki/Breaking_Bad_season_4#ep43)
 
 ## Breaking Bad S4E10 / Standard
-
-254 words · 47.86 s · $0.075235
 
 Walt, a chemistry teacher with terminal lung cancer, starts cooking meth with his former student Jesse to provide for his family.
 
@@ -176,8 +156,6 @@ Sources · [S1E1](https://en.wikipedia.org/wiki/Breaking_Bad_season_1#ep1) · [S
 
 ## Breaking Bad S4E10 / Detailed
 
-459 words · 76.05 s · $0.111853
-
 Walt, a high school chemistry teacher with terminal lung cancer, starts cooking meth with his former student Jesse to provide for his family.
 
 ### Season 1
@@ -204,8 +182,6 @@ Sources · [S1E1](https://en.wikipedia.org/wiki/Breaking_Bad_season_1#ep1) · [S
 
 ## Breaking Bad S5E8 / 30-second
 
-88 words · 32.33 s · $0.063312
-
 Walt, a chemistry teacher with cancer, cooks meth with his former student Jesse. After Gus dies, Todd, a Vamonos Pest employee, kills Drew during a methylamine heist, and Jesse is horrified. Walt shoots Mike when Mike refuses to name the imprisoned associates he pays for silence. Lydia gives Walt the names, and Todd's uncle Jack Welker has the prisoners and Mike's lawyer killed. Walt quits when the money cannot be counted.
 
 ### Where you left off
@@ -215,8 +191,6 @@ At a family cookout, Hank sees Gale's dedication in Leaves of Grass and realizes
 Sources · [S1E1](https://en.wikipedia.org/wiki/Breaking_Bad_season_1#ep1) · [S2E11](https://en.wikipedia.org/wiki/Breaking_Bad_season_2#ep18) · [S2E13](https://en.wikipedia.org/wiki/Breaking_Bad_season_2#ep20) · [S4E13](https://en.wikipedia.org/wiki/Breaking_Bad_season_4#ep46) · [S5E2](https://en.wikipedia.org/wiki/Breaking_Bad_season_5#ep48) · [S5E5](https://en.wikipedia.org/wiki/Breaking_Bad_season_5#ep51) · [S5E7](https://en.wikipedia.org/wiki/Breaking_Bad_season_5#ep53) · [S5E8](https://en.wikipedia.org/wiki/Breaking_Bad_season_5#ep54)
 
 ## Severance S2E7 / Standard
-
-251 words · 44.89 s · $0.083516
 
 At Lumon, employees are severed so that their work selves and outside selves share no memories.
 

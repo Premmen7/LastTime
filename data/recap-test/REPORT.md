@@ -6,7 +6,6 @@
 - Sentences removed — 17 (15 automated, 2 after review). 105 retained.
 - Stop episode covered — 16/20. Missing from Severance S1E9, The Bear S2E4, The Bear S4E10, Arcane S2E9.
 - Likely recap spoilers — none flagged by the checks.
-- Total API cost — $0.070125 USD for 41 recorded calls, calculated from returned usage at [Haiku rates](https://www.anthropic.com/claude/haiku).
 
 | Show | Stop | Length | Source episodes | Auto-supported | Total removed |
 |---|---|---|---:|---:|---:|
@@ -42,7 +41,7 @@ Review found 2 additional unsupported statements. Excluding these leaves 117/122
 
 The affected JSON files preserve the automated recap, original verdicts and manual exclusions separately. The recap field contains the final text.
 
-The calls used 320,699 input tokens and 76,111 output tokens. Costs include all recorded attempts, including retries.
+The calls used 320,699 input tokens and 76,111 output tokens. These counts include all recorded attempts, including retries.
 
 ## Source review
 
