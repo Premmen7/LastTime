@@ -7,7 +7,7 @@ Spoiler-safe recaps through the last episode, or the last film in a series, that
 - **Pushing to `main` deploys to production.** Never push to `main` without first telling the owner what is going live.
 - **Any test that calls the Anthropic API needs a dollar cap the owner approved first.** State the cap before spending, and run it under the budget guard (`Ledger` in `scripts/recap/budget.ts`).
 - **Every recap test covers Standard, Detailed and 30-second.** Never just one length.
-- Never raise the daily and monthly spending caps (`LASTTIME_DAILY_USD`, `LASTTIME_MONTHLY_USD`) without the owner's approval. `DEPLOY.md` has the values.
+- Never raise the daily and monthly spending caps (`LASTTIME_DAILY_USD`, `LASTTIME_MONTHLY_USD`) without the owner's approval. The defaults are in `src/lib/usage.ts`.
 - `LASTTIME_CONTACT` is the GitHub issues URL (https://github.com/Premmen7/LastTime/issues). It is sent in the User-Agent to Wikipedia and the other source APIs. Never put an email there.
 - Don't change the About page (`src/app/about/page.tsx`). It says what we store, so new features must stay within what it already says.
 - Never commit API keys, `.env` files or private data. `data/recap-test/*.json` and `data/audit/*.json` are ignored on purpose: they contain licensed source text.
