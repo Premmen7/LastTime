@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { loadEnvFile } from "node:process";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
@@ -12,6 +12,8 @@ import { savePremade } from "../recap/premade-cache";
 import type {Request} from "../recap/messages";
 import { episodeNotes } from "../recap/notes";
 import { startIngest } from "../../src/lib/ingests";
+import { claim } from "../../src/lib/limits";
+import { authorized, login, logout } from "../../src/lib/admin";
 import { prepare } from "../recap/sources";
 
 if (existsSync(".env.local")) loadEnvFile(".env.local");
@@ -29,11 +31,52 @@ test("database catalog, cache, billing, reports, limits and lease are consistent
     for (const show of shows) assert.ok(rows.some(r=>r.slug===show.slug && r.coverage>=0 && r.coverage<=1));
     const data=await loadEvidence("wednesday");
     assert.equal(prepare(data,{show:"Wednesday",season:1,episode:1,length:"short"}).sources.length,1);
-    for (const table of ["recaps","reports","costs","reservations","episode_notes","show_sources","ingests"]) {
+    for (const table of ["recaps","reports","costs","reservations","episode_notes","show_sources","ingests","source_responses"]) {
       await client.query(`create table ${schema}.${table} (like lasttime.${table} including all)`);
     }
     const db = Object.create(client);
     db.query = (sql: string, params?: unknown[]) => client.query(sql.replaceAll("lasttime.", schema+"."), params);
+    // Run the migration itself in the throwaway schema, twice to prove it can be rerun.
+    for(let i=0;i<2;i++)await db.query(readFileSync("supabase/migrations/005_access_limits.sql","utf8"));
+    for(let i=0;i<2;i++)await db.query(readFileSync("supabase/migrations/006_film_series.sql","utf8"));
+    await db.query(`insert into lasttime.show_sources(slug,name,wiki_method,fandom_method,episodes,kind)
+      values('demo-films','Demo','film list','none','[]','film'),('other-films','Other','film list','none','[]','film')`);
+    const realPassword=process.env.ADMIN_PASSWORD;
+    process.env.ADMIN_PASSWORD="test-password-for-this-run";
+    try{
+      const right=process.env.ADMIN_PASSWORD;
+      for(let i=0;i<4;i++)assert.deepEqual(await login(db,"wrong","192.0.2.1"),{wait:0});
+      const session=await login(db,right,"::ffff:192.0.2.1");
+      assert.ok("token" in session);
+      assert.ok(await authorized(session.token,db));
+      assert.ok(!await authorized("A".repeat(43),db));
+      assert.equal((await db.query("select count(*)::int n from lasttime.admin_sessions where token=$1",[session.token])).rows[0].n,0);
+      process.env.ADMIN_PASSWORD="changed";
+      assert.ok(!await authorized(session.token,db));
+      process.env.ADMIN_PASSWORD=right;
+      await logout(session.token,db);
+      assert.ok(!await authorized(session.token,db));
+      // Success cleared the earlier misses. Five more lock this network, even for the right password.
+      for(let i=0;i<5;i++)assert.deepEqual(await login(db,"wrong","192.0.2.1"),{wait:0});
+      assert.deepEqual(await login(db,right,"192.0.2.1"),{wait:900});
+      assert.ok("token" in await login(db,right,"192.0.2.2"));
+      await db.query("update lasttime.attempts set created=now()-interval '15 minutes'");
+      const again=await login(db,right,"192.0.2.1");
+      assert.ok("token" in again);
+      await db.query("update lasttime.admin_sessions set expires=now()");
+      assert.ok(!await authorized(again.token,db));
+      // Guessing from many networks still meets the sitewide limit.
+      await db.query("delete from lasttime.attempts");
+      for(let i=0;i<30;i++)assert.deepEqual(await login(db,"wrong","198.51.100."+i),{wait:0});
+      assert.deepEqual(await login(db,right,"192.0.2.3"),{wait:3600});
+    }finally{
+      if(realPassword===undefined)delete process.env.ADMIN_PASSWORD;else process.env.ADMIN_PASSWORD=realPassword;
+    }
+    for(let i=0;i<5;i++)assert.equal(await claim(db,"report","203.0.113."+i,"same-visitor"),0);
+    assert.equal(await claim(db,"report","203.0.113.9","same-visitor"),3600);
+    for(let i=0;i<5;i++)assert.equal(await claim(db,"report","203.0.113.50","visitor-"+i),0);
+    assert.equal(await claim(db,"report","203.0.113.50","new-visitor"),3600);
+    assert.equal(await claim(db,"search","203.0.113.50"),0);
     const firstJob=await startIngest(db,101,"192.0.2.77");
     assert.ok(firstJob.start);
     assert.equal((await startIngest(db,101,"192.0.2.78")).id,firstJob.id);

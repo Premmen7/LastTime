@@ -24,6 +24,20 @@ export function Icon({ name, size = 20 }: { name: keyof typeof paths; size?: num
     strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
 }
 
+// One tick per episode, lit up to the stop. Decorative: the same choice is
+// always written out beside it. Very long seasons are drawn as a solid bar.
+export function Strip({ options, season, episode }: { options: { season: number; episode: number }[]; season: number; episode: number }) {
+  const stop = options.findIndex(o => o.season === season && o.episode === episode);
+  const seasons = [...new Set(options.map(o => o.season))];
+  if (options.length < 2) return null;
+  return <div className={seasons.length > 12 ? "strip tight" : "strip"} aria-hidden="true">{seasons.map(s => {
+    const count = options.filter(o => o.season === s).length;
+    const seen = options.filter((o, i) => o.season === s && i <= stop).length;
+    return <span key={s} data-now={s === season || undefined} style={{ flexGrow: count, "--n": count, "--p": seen / count } as React.CSSProperties}>
+      <b className={count > 30 || options.length > 120 ? "solid" : undefined}/></span>;
+  })}</div>;
+}
+
 export function Logo() {
   return <Link className="brand" href="/" aria-label="LastTime home">
     <svg width="36" height="28" viewBox="0 0 38 28" fill="currentColor" aria-hidden>
@@ -33,7 +47,7 @@ export function Logo() {
 }
 export function Poster({ show, lazy = false }: { show: Show; lazy?: boolean }) {
   // The image request goes directly to TVmaze rather than a local image optimizer.
-  if(!show.image)return <span className="poster" aria-hidden="true"/>;
+  if(!show.image)return <span className="poster title-card" aria-hidden="true"><b>{show.name}</b></span>;
   return <span className="poster">
     {/* eslint-disable-next-line @next/next/no-img-element */}
     <img src={poster(show)} alt="" width="210" height="295" decoding="async"
@@ -41,6 +55,6 @@ export function Poster({ show, lazy = false }: { show: Show; lazy?: boolean }) {
   </span>;
 }
 
-export function Back({ href = "/", children = "All shows" }: { href?: string; children?: React.ReactNode }) {
+export function Back({ href = "/", children = "Library" }: { href?: string; children?: React.ReactNode }) {
   return <Link href={href} className="back"><Icon name="back" size={17}/>{children}</Link>;
 }

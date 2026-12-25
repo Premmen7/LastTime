@@ -63,7 +63,8 @@ const checkSchema = schema("verdicts", { id: { type: "integer" }, supported: boo
 const flowSchema = {type:"object", additionalProperties:false, required:["coherent","safe","ending","remove"],
   properties:{coherent:boolean, safe:boolean, ending:boolean, remove:{type:"array",items:{type:"integer"}}}};
 export type Call = { model: Model; stage: "generate" | "cast" | "check" | "legacy" | "flow"; id: string; usage: Usage; usd: number; ms:number };
-export function client(key: string, record: (call: Call) => Promise<void>, checker: Model = defaultChecker,
+export type Reserve = (model: Model, request: { max_tokens: number }) => (usd: number) => void;
+export function client(key: string, record: (call: Call) => Promise<void>, reserve: Reserve, checker: Model = defaultChecker,
   signal?: AbortSignal) {
   if (!key) throw new Error("Missing ANTHROPIC_API_KEY in .env.local.");
   return async (stage: Call["stage"], system: string, payload: object) => {
@@ -73,13 +74,15 @@ export function client(key: string, record: (call: Call) => Promise<void>, check
     // Never serialize headers, environment data, network exception details or error bodies.
     for (let attempt = 0; ; attempt++) {
       const start = performance.now();
+      const request = { model: selected, max_tokens: stage === "generate" || stage === "cast" ? 24576 : 16000, system,
+        messages: [{ role: "user", content: JSON.stringify(payload) }], output_config: { format } };
+      const settle = reserve(selected, request);
       const response = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST", redirect: "error", signal: signal ?? AbortSignal.timeout(240000),
         headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify(
-          { model: selected, max_tokens: stage === "generate" || stage === "cast" ? 24576 : 16000, system,
-          messages: [{ role: "user", content: JSON.stringify(payload) }], output_config: { format } }),
+        body: JSON.stringify(request),
       }).catch(() => { throw new Error("Anthropic request failed or timed out."); });
+      if (response.status === 529 || !response.ok && response.status < 500) settle(0);
       // Web jobs budget a single checked repair per section. Never stack HTTP retries on top.
       if (!signal && stage !== "cast" && [429, 500, 502, 503, 529].includes(response.status) && attempt < 1) {
         const delay = Math.min(10, Number(response.headers.get("retry-after")) || 5);
@@ -90,6 +93,7 @@ export function client(key: string, record: (call: Call) => Promise<void>, check
       const result = await response.json();
       const {input_tokens,output_tokens,cache_creation_input_tokens,cache_read_input_tokens} = result.usage;
       const usage = {input_tokens,output_tokens,cache_creation_input_tokens,cache_read_input_tokens};
+      settle(cost(usage, selected));
       await record({ model: selected, stage, id: result.id, usage, usd: cost(usage, selected),
         ms:Math.round(performance.now()-start) });
       if (result.stop_reason === "max_tokens") throw new Error("Anthropic reached the " + stage + " token limit.");

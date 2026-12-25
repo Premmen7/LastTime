@@ -1,41 +1,61 @@
-import {readFile,writeFile} from "node:fs/promises";
+import {readFileSync,renameSync,writeFileSync} from "node:fs";
 import {closeDatabase,database} from "../../src/lib/database";
-import {discover} from "./discover";
+import {collect,saveSources,type Found} from "./discover";
+import {collectSeries,type Series} from "./films";
+import {cacheIn} from "./local-cache";
 import {MIN_PLOT_WORDS,MIN_SHARE} from "./parse";
 
-async function report(ids:number[],failed:Map<number,string>){
-  const {rows}=await database().query(`select tvmaze_id,name,coverage,jsonb_array_length(episodes) total,
-    (select count(*)::int from jsonb_array_elements(episodes) e where (e->>'words')::int >= $2) passing,
-    (select percentile_cont(.5) within group(order by (e->>'words')::int) from jsonb_array_elements(episodes) e) median,
-    count(*) filter(where provider='wikipedia_article') articles,count(*) filter(where provider='wikipedia_table') tables,
-    count(*) filter(where provider='fandom') fandom,jsonb_array_length(issues) issues
-    from lasttime.show_sources s left join lasttime.episode_sources using(slug)
-    where tvmaze_id=any($1) and ready group by s.slug`,[ids,MIN_PLOT_WORDS]);
-  const hidden=rows.filter(r=>r.coverage<MIN_SHARE).length;
-  const sum=(column:string)=>rows.reduce((n,r)=>n+Number(r[column]),0);
-  const lines=["# Episode source coverage","",rows.length+" of "+ids.length+" ingested · "+hidden+" hidden · "+failed.size+" failed.",
-    "",(rows.length-hidden)+" visible shows. "+sum("passing")+" of "+sum("total")+" episodes pass after filtering. Sources include "+sum("articles")+" Wikipedia article plots, "+sum("tables")+" table summaries and "+sum("fandom")+" Fandom plots. Counts overlap.","",
-    "Library threshold: "+MIN_SHARE*100+"% of numbered episodes with at least "+MIN_PLOT_WORDS+" filtered words. Article replaces table, licensed Fandom supplements it. Individual stops also require every earlier episode to pass. Issues include skipped wikis and unmatched titles.","",
-    "| Show | Episodes | Article | Table | Fandom | Median words | Pass | Library | Issues |","|---|---:|---:|---:|---:|---:|---:|---|---:|"];
-  for(const id of ids){
-    const r=rows.find(r=>r.tvmaze_id===id);
-    lines.push(r?[ "",r.name,r.total,r.articles,r.tables,r.fandom,r.median,(100*r.coverage).toFixed(1)+"%",r.coverage<MIN_SHARE?"Hidden":"Visible",r.issues,""].join(" | ").trim():
-      "| TVmaze "+id+" | — | — | — | — | — | — | "+(failed.get(id)??"Pending")+" | — |");
-  }
-  await writeFile("data/audit/COVERAGE.md",lines.join("\n")+"\n");
+// Usage: seed.ts [data/seed-shows.json] [--check]
+// A list holds TVmaze IDs or film series. --check reads the same sources and
+// reports coverage without touching the database. No AI is called.
+const folder="data/source-cache";
+type Row={name:string;kind:string;slug:string;total:number;passing:number;usable:number;coverage:number;issues:string[];low:string[]};
+function summary(f:Found):Row{
+  const weak=f.episodes.filter(e=>e.words<MIN_PLOT_WORDS),gap=f.episodes.findIndex(e=>e.words<MIN_PLOT_WORDS);
+  return {name:f.name,kind:f.kind,slug:f.slug,total:f.episodes.length,passing:f.episodes.length-weak.length,
+    usable:gap<0?f.episodes.length:gap,coverage:f.coverage,issues:f.issues,
+    low:weak.map(e=>e.season+"x"+e.episode+" "+e.title+": "+e.words)};
+}
+async function coverage(){
+  const {rows}=await database().query<Omit<Found,"issues">&{issues:string[]}>(
+    "select slug,kind,name,episodes,coverage,issues from lasttime.show_sources where ready order by kind desc,name");
+  const list=rows.map(r=>summary(r)),visible=list.filter(r=>r.coverage>=MIN_SHARE);
+  const sum=(key:"total"|"usable")=>visible.reduce((n,r)=>n+r[key],0);
+  const lines=["# Episode source coverage","",
+    visible.filter(r=>r.kind==="show").length+" shows and "+visible.filter(r=>r.kind==="film").length+" film series are visible. "+
+      (list.length-visible.length)+" are hidden. "+sum("usable")+" of "+sum("total")+" visible episodes and films can be chosen.","",
+    "A title is visible when at least "+MIN_SHARE*100+"% of its aired episodes have "+MIN_PLOT_WORDS+" filtered words. A stop also needs every earlier episode to pass.","",
+    "| Title | Kind | Episodes | Pass | Can be chosen | Library | Issues |","|---|---|---:|---:|---:|---|---:|",
+    ...list.map(r=>"| "+[r.name.replaceAll("|","/"),r.kind,r.total,r.passing,r.usable,r.coverage<MIN_SHARE?"Hidden":"Visible",r.issues.length].join(" | ")+" |")];
+  writeFileSync("data/audit/COVERAGE.md",lines.join("\n")+"\n");
 }
 async function main(){
   process.loadEnvFile(".env.local");
-  const ids:number[]=JSON.parse(await readFile(process.argv.slice(2).find(a=>!a.startsWith("--"))??"data/seed-shows.json","utf8"));
-  if(!Array.isArray(ids)||!ids.every(id=>Number.isSafeInteger(id)&&id>0))throw Error("Expected an array of TVmaze IDs");
-  // Clear expired response blobs, including one-off TVmaze searches.
-  await database().query("delete from lasttime.source_responses where fetched_at<=now()-interval '7 days'");
-  const failed=new Map<number,string>();
-  for(const id of new Set(ids)){
-    try{console.log(id,await discover(id,async message=>{console.log(id,message);},process.argv.includes("--reparse")));}
-    catch(error){const reason=error instanceof Error?error.message:"ingest failed";failed.set(id,"Failed");console.warn(id,reason); }
-    await report(ids,failed);
-  }
-  if(failed.size)process.exitCode=1;
+  const file=process.argv.slice(2).find(a=>!a.startsWith("--"))??"data/seed-shows.json",check=process.argv.includes("--check");
+  const list:(number|Series)[]=JSON.parse(readFileSync(file,"utf8"));
+  if(!Array.isArray(list)||!list.every(v=>typeof v==="number"?Number.isSafeInteger(v)&&v>0:typeof v?.slug==="string"))
+    throw Error("Expected TVmaze IDs or film series");
+  cacheIn(folder);
+  const report=folder+"/report-"+file.split(/[\\/]/).at(-1);
+  const done:Record<string,Row|{error:string}>={};
+  const queue=[...new Map(list.map(v=>[typeof v==="number"?String(v):v.slug,v]))];
+  // Each host still gets one request per second. Three titles at once only
+  // overlap the waits for different hosts.
+  await Promise.all([1,2,3].map(async()=>{
+    for(let next=queue.shift();next;next=queue.shift()){
+      const [id,item]=next;
+      try{
+        const found=typeof item==="number"?await collect(item):await collectSeries(item);
+        if(!check)await saveSources(found);
+        const r=done[id]=summary(found);
+        console.log(id,r.name,"|",r.passing+"/"+r.total,"pass |",r.usable,"usable |",r.coverage<MIN_SHARE?"HIDDEN":"visible");
+      }catch(error){
+        const reason=error instanceof Error?error.message:"failed";
+        done[id]={error:reason};process.exitCode=1;console.warn(id,"FAILED",reason);
+      }
+      writeFileSync(report+".tmp",JSON.stringify(done,null,1));renameSync(report+".tmp",report);
+    }
+  }));
+  if(!check)await coverage();
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;}).finally(closeDatabase);

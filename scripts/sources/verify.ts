@@ -4,7 +4,7 @@ import {cacheKey,fingerprint} from "../../src/lib/recap-key";
 import {episodeId,sizes,type Choice} from "../../src/lib/catalog";
 import {closeDatabase,database} from "../../src/lib/database";
 import {generateRecap} from "../../src/lib/recap-service";
-import {BudgetStop,Ledger,maximum} from "../recap/budget";
+import {approvedCap,BudgetStop,Ledger,maximum} from "../recap/budget";
 import {sonnet} from "../recap/engine";
 import {prepare,sufficient} from "../recap/sources";
 import {savePremade} from "../recap/premade-cache";
@@ -20,9 +20,10 @@ const cases:Choice[]=[
 ];
 const folder="data/recap-test",lock=folder+"/sources-test-lock.json";
 async function main(){
+  const cap=process.argv.includes("--dry-run")||process.argv.includes("--report-only")?5:approvedCap(5);
   process.loadEnvFile(".env.local");
   const db=database();
-  const ledger=new Ledger(folder+"/sources-test.json",5);
+  const ledger=new Ledger(folder+"/sources-test.json",cap);
   async function report(){
     const lines=["# Full-source recap tests","","Spoilers through each listed stop. The totals include notes, rejected drafts, repeat checks and corrections. Elapsed times sum the recorded runs and exclude manual review. Drafts were reused during testing. These figures measure total test spend, not the price of one request.","",
       "Total charged $"+(ledger.total/1e9).toFixed(7)+" with $"+(ledger.held/1e9).toFixed(7)+" outstanding.",""];
@@ -47,7 +48,7 @@ async function main(){
   for(const q of [...cases].sort((a,b)=>b.season-a.season)){
     const key=cacheKey(q,fingerprint(prepare(await loadEvidence(q.slug),{...q,show:q.slug})));
     if(ledger.entries.some(e=>e.key===key && (e.status!=="failed"||!process.argv.includes("--retry-failed"))))continue;
-    if(ledger.held||ledger.total>=5e9)break;
+    if(ledger.held||ledger.total>=cap*1e9)break;
     const input=prepare(await loadEvidence(q.slug),{...q,show:q.slug});
     if(!sufficient(input)){console.log(key,"Insufficient plot");continue;}
     if(process.argv.includes("--dry-run")){console.log(key,"eligible");continue;}
@@ -69,4 +70,4 @@ async function main(){
 }
 mkdirSync(folder,{recursive:true});
 closeSync(openSync(lock,"wx"));
-main().catch(e=>{console.error(e.name);process.exitCode=1;}).finally(async()=>{unlinkSync(lock);await closeDatabase();});
+main().catch(e=>{console.error(e.name,/--cap/.test(e.message)?e.message:"");process.exitCode=1;}).finally(async()=>{unlinkSync(lock);await closeDatabase();});

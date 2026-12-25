@@ -4,7 +4,7 @@ import {episodeId} from "../../src/lib/catalog";
 import {generateRecap} from "../../src/lib/recap-service";
 import {prepare} from "./sources";
 import {loadEvidence} from "../sources/storage";
-import {BudgetStop,Ledger,maximum} from "./budget";
+import {approvedCap,BudgetStop,Ledger,maximum} from "./budget";
 import {sonnet} from "./engine";
 import type {Story} from "./story";
 import type {Charge} from "./messages";
@@ -12,8 +12,9 @@ import type {Charge} from "./messages";
 import {cases} from "./benchmark-cases";
 const dir="data/recap-test",path=dir+"/verification-budget.json",lock=path+".lock.json";
 async function main(){
+  const cap=approvedCap(3);
   process.loadEnvFile(".env.local");
-  const ledger=new Ledger(path,3);
+  const ledger=new Ledger(path,cap);
   // The ledger includes all historical holds in every new per-call authorization.
   const carried=ledger.held;
   const selected=process.argv.slice(2).filter(a=>!a.startsWith("--")).map(Number);
@@ -24,7 +25,7 @@ async function main(){
     const prior=ledger.entries.filter(e=>e.key===key);
     if(!process.argv.includes("--benchmark") && prior.length && (prior.at(-1)?.status!=="failed"||!process.argv.includes("--retry")))continue;
     if(existsSync(file)&&!prior.length)throw Error("Missing run ledger");
-    if(ledger.held>carried||ledger.total+ledger.held>=3e9)break;
+    if(ledger.held>carried||ledger.total+ledger.held>=cap*1e9)break;
     const input=prepare(await loadEvidence(q.slug),{...q,show:q.slug});
     const row=ledger.start(key,"verification");
     const calls:Charge[]=[],feedback:string[]=[];
@@ -48,4 +49,4 @@ async function main(){
 }
 mkdirSync(dir,{recursive:true});
 closeSync(openSync(lock,"wx"));
-main().catch(e=>{console.error(e.name);process.exitCode=1;}).finally(async()=>{unlinkSync(lock);await closeDatabase();});
+main().catch(e=>{console.error(e.name,/--cap/.test(e.message)?e.message:"");process.exitCode=1;}).finally(async()=>{unlinkSync(lock);await closeDatabase();});

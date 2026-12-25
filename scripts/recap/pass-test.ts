@@ -1,9 +1,11 @@
 import {readFileSync,writeFileSync,openSync,closeSync,unlinkSync,existsSync,mkdirSync} from "node:fs";
 import {closeDatabase,database} from "../../src/lib/database";
-import {archivedCases,benchmarkCases} from "./benchmark-cases";
-import {loadEvidence} from "../sources/storage";
-import {prepare,type Input} from "./sources";
-import {BudgetStop,Ledger,maximum} from "./budget";
+import {archivedCases,benchmarkCases,filmCases} from "./benchmark-cases";
+import {evidence,loadEvidence} from "../sources/storage";
+import {collectSeries,type Series} from "../sources/films";
+import {cacheIn} from "../sources/local-cache";
+import {prepare,sufficient,type Input} from "./sources";
+import {approvedCap,BudgetStop,Ledger,maximum} from "./budget";
 import {sonnet,model} from "./engine";
 import {provider,type Charge,type Request} from "./messages";
 import {type Story,type Decision,finishStory,references,verifyDraft,VerificationError} from "./story";
@@ -12,6 +14,7 @@ import {execFileSync} from "node:child_process";
 import {storyRequest} from "./messages";
 import {type EpisodeNotes} from "./notes";
 import {savePremade} from "./premade-cache";
+import {pool} from "./pipeline";
 import {cached} from "../../src/lib/usage";
 import {cacheKey,fingerprint} from "../../src/lib/recap-key";
 import {deepStrictEqual} from "node:assert";
@@ -66,6 +69,15 @@ async function repeat(first:string,input:Input){
   }
 }
 
+// Film plots come from the local import cache, so they can be tested before
+// the series is added to the live library.
+async function sourcesFor(slug:string){
+  if(!filmCases.some(f=>f.slug===slug))return loadEvidence(slug);
+  cacheIn("data/source-cache");
+  const list:Series[]=JSON.parse(readFileSync("data/seed-films.json","utf8"));
+  const found=await collectSeries(list.find(s=>s.slug===slug)!);
+  return evidence(found.name,found.episodes,found.sources);
+}
 async function main(){
   process.loadEnvFile(".env.local");
   const replay=process.argv.includes("--replay"),dry=process.argv.includes("--dry");
@@ -73,36 +85,37 @@ async function main(){
   const run=process.argv.find(a=>a.startsWith("--run="))?.slice(6);
   if(!replay&&(!run||!/^\w[\w-]{0,40}$/.test(run)))throw Error("Provide --run=NAME to resume a guarded benchmark");
   const prefix=replay?"single":"lengths-"+run;
-  const limit=Number(process.argv.find(a=>a.startsWith("--cap="))?.slice(6)??1.50);
-  if(!Number.isFinite(limit)||limit<=0||limit>1.50)throw Error("Invalid testing budget");
+  const limit=dry?1.50:approvedCap(1.50);
   const ledger=new Ledger(dir+prefix+"-budget.json",limit);
   const baseline:Snapshot[]=replay?read("pass-baseline"):[];
-  const order=[2,3,4,6,5,1,7];
-  const matrix=benchmarkCases(process.argv.includes("--remaining-lengths")?["detailed","short"]:undefined)
+  const order=[1,7,8,9,6,2,3,4,5];
+  const matrix=benchmarkCases()
     .sort((a,b)=>order.indexOf(a.number)-order.indexOf(b.number));
   const requests=replay?[1,2,3].flatMap(batch=>archivedCases.map((q,index)=>({batch,q,i:index+1}))):
     matrix.map(({choice:q,number:i})=>({batch:0,q,i}));
-  for(const {batch,q,i} of requests){
+  // The ledger is synchronous, so parallel requests can't exceed the cap.
+  let stopped=ledger.held>0||ledger.entries.some(e=>e.reason==="budget");
+  const runOne=async({batch,q,i}:typeof requests[number])=>{
     const key=replay?"single-replay-"+batch+"-"+i:prefix+"-"+q.length+"-"+i;
-    if(ledger.entries.some(e=>e.key===key))continue;
-    if(ledger.held||ledger.total>=limit*1e9||ledger.entries.some(e=>e.reason==="budget"))return;
+    if(ledger.entries.some(e=>e.key===key))return;
+    if(stopped||ledger.total>=limit*1e9)return;
     if(existsSync(dir+key+".json"))throw Error("Missing ledger for "+key);
     const old=baseline.find(d=>d.i===i);
     const file=batch===1?"verification-5-5":"pass-"+batch+"-"+i;
-    if(batch===3&&!existsSync(dir+file+".json"))continue;
+    if(batch===3&&!existsSync(dir+file+".json"))return;
     const saved:Story|undefined=!replay?undefined:batch===1?(i===5?read(file).story:old?.s):read(file).rejected;
-    if(replay&&!saved)continue;
-    const input=prepare(await loadEvidence(q.slug),{show:q.slug,...q});
+    if(replay&&!saved)return;
+    const input=prepare(await sourcesFor(q.slug),{show:q.slug,...q});
     const notes=replay?(batch===1&&old?old.notes:await historical(input,q.slug,batch===1?"notes-v3-"+model:notesVersion)):undefined;
     const refs=notes?references(input,notes,true):[];
     if(dry){
-      if(!saved)console.log(key,q.slug,q.season,q.episode,q.length);
+      if(!saved)console.log(key,q.slug,q.season,q.episode,q.length,input.sources.length+" sources",sufficient(input)?"ready":"NOT READY");
       if(saved)await verifyDraft(input,saved,refs,async(_,req)=>{
         const {rows}=JSON.parse(req.messages[0].content[1].text.split("\n").at(-1)!);
         console.log(key,rows.length,refs.length);
         return {checks:rows.map(({index}:{index:number})=>({index,supported:false,reason:"dry"}))};
       });
-      continue;
+      return;
     }
     if(!replay&&i===7){
       const started=Date.now();
@@ -111,10 +124,11 @@ async function main(){
         const row=ledger.start(key,"cache");
         save(key,{...prior,calls:[],cached:true});
         ledger.finish(row,"passed",Date.now()-started);
-        continue;
+        return;
       }
     }
-    const calls:Charge[]=[],decisions:Decision[]=[];
+    const calls:Charge[]=[],decisions:Decision[]=[],removed:string[]=[];
+    let rejected:Story|undefined;
     const start=Date.now(),row=ledger.start(key,replay?"replay":"benchmark");
     const signal=AbortSignal.timeout(210000);
     const hooks={
@@ -127,18 +141,29 @@ async function main(){
         decisions.push(...await verifyDraft(input,saved,refs,provider(process.env.ANTHROPIC_API_KEY!,signal,hooks)));
         story=finishStory(input,saved,decisions,refs);
       }else{
-        ({story,recap,fingerprint}=await generateRecap(q,input,{signal,...hooks,decisions}));
+        ({story,recap,fingerprint}=await generateRecap(q,input,{signal,...hooks,decisions,onRetry:(reason,draft)=>{
+          if(/^(Removed before|Draft blocked)/.test(reason)){removed.push(reason);rejected=draft;}
+        }}));
       }
-      save(key,{q,decisions,calls,story,notes,recap,fingerprint});
+      save(key,{q,decisions,calls,removed,story,notes,recap,fingerprint});
       ledger.finish(row,"passed",Date.now()-start);
     }catch(e){
       const failure=e instanceof BudgetStop?"budget":e instanceof Error?e.message:"unknown";
-      save(key,{q,calls,decisions,failure,notes});
+      save(key,{q,calls,decisions,removed,rejected,failure,notes});
       ledger.finish(row,"failed",Date.now()-start,failure);
-      if(ledger.held||e instanceof BudgetStop)return;
-      if(!(e instanceof VerificationError)&&!/^Incomplete (write|check|fix|recheck) response$/.test(failure))throw e;
+      // An unsettled hold means the real cost is unknown, so start nothing new.
+      if(row.holds.some(Boolean)||e instanceof BudgetStop){stopped=true;return;}
+      if(!(e instanceof VerificationError)&&!/^Incomplete (write|check|fix|recheck) response$/.test(failure)){stopped=true;throw e;}
     }
+  };
+  // One show and stop per worker. The repeat at stop 7 follows stop 1, so it
+  // reads the finished copy, and lengths at a stop share the prompt cache.
+  const groups=new Map<string,typeof requests>();
+  for(const r of requests){
+    const id=[r.batch,r.q.slug,r.q.season,r.q.episode].join("-");
+    groups.set(id,[...groups.get(id)??[],r]);
   }
+  await pool([...groups.values()],replay||dry?1:3,async group=>{for(const r of group)await runOne(r);});
 }
 mkdirSync(dir,{recursive:true});
 closeSync(openSync(lock,"wx"));

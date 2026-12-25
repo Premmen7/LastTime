@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { check, client, compose, covered, coveragePlan, generate, model, ordered, repairSeason, review, seasonMinimum, seasonOf, sonnet,
-  repairPremise, safePoint, type Ask, type Call, type Model, type Point, type Review, type Verdict } from "./engine";
+  repairPremise, safePoint, type Ask, type Call, type Reserve, type Model, type Point, type Review, type Verdict } from "./engine";
 import { showFile, tag, type Input, type Stop } from "./sources";
 import { annotate, introduce } from "./characters";
 import { compactVersion, recapVersion } from "../../src/lib/recap-version";
@@ -39,7 +39,7 @@ export type Outcome = {
   seasonRepairs?: Record<number, Review>;
   guide?: Awaited<ReturnType<typeof introduce>>;
 };
-export type RecordV2 = Omit<Input, "laterNames"> & {
+export type RecordV2 = Omit<Input, "laterNames" | "films"> & {
   fingerprint: string; calls: Log[]; draft?: Point[]; premises?: Point[]; repair?: Point[];
   results: Partial<Record<Model, Outcome>>;
 };
@@ -261,7 +261,7 @@ export async function evaluate(input: Input, run: RecordV2, checker: Model,
   return result;
 }
 
-export async function runLive(input: Input, path: string, key: string, checkers: readonly Model[]) {
+export async function runLive(input: Input, path: string, key: string, reserve: Reserve, checkers: readonly Model[]) {
   const blank = fresh(input);
   const run = await restore(path, blank);
   if (run.fingerprint !== blank.fingerprint) throw new Error("Stale recap checkpoint for " + slug(input.stop));
@@ -271,7 +271,7 @@ export async function runLive(input: Input, path: string, key: string, checkers:
     const ask = (purpose: Stage) => client(key, async call => {
       run.calls.push({ ...call, purpose });
       await persist();
-    }, checker);
+    }, reserve, checker);
     await evaluate(input, run, checker, ask, persist);
     console.log(slug(input.stop), checker, run.results[checker]?.recap?.length ?? 0, "retained");
   }

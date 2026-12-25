@@ -1,7 +1,8 @@
 import { load } from "cheerio";
 
 export type License = {text:string; url:string};
-export type Episode = {season:number;episode:number;title:string};
+// In a film series each film is an episode. A season is one film, or one named group of films.
+export type Episode = {season:number;episode:number;title:string;year?:number;group?:string};
 export type Source = Episode & {
   provider:"wikipedia_article"|"wikipedia_table"|"fandom"; page:string; url:string;
   revision:number; license:License; text:string;
@@ -82,4 +83,20 @@ export function matchEpisode(rows:Row[],ep:Episode,overall:number){
   const numbered=rows.filter(r=>r.season?r.season===ep.season&&r.number===ep.episode:r.overall===overall&&(r.number===ep.episode||r.number===overall));
   const matches=numbered.filter(r=>[r.title,...r.alternates].some(t=>episodeKey(t)===episodeKey(ep.title)));
   return matches.length===1?matches[0]:undefined;
+}
+// The two sites sometimes spell or translate one title differently. Accept the
+// row in the same position only when the rest of the season lines up, and only
+// when neither title belongs to any other episode.
+export function matchPosition(rows:Row[],episodes:Episode[],ep:Episode){
+  const single=new Set(episodes.map(e=>e.season)).size===1;
+  const season=episodes.filter(e=>e.season===ep.season);
+  const listed=rows.filter(r=>r.season===ep.season||single&&!r.season);
+  if(listed.length!==season.length||season.some(e=>listed.filter(r=>r.number===e.episode).length!==1))return;
+  const titles=(r:Row)=>[r.title,...r.alternates].map(episodeKey);
+  const at=(e:Episode)=>listed.find(r=>r.number===e.episode)!;
+  if(season.filter(e=>titles(at(e)).includes(episodeKey(e.title))).length*3<season.length*2)return;
+  const row=at(ep);
+  if(rows.some(r=>r!==row&&titles(r).includes(episodeKey(ep.title)))||
+    episodes.some(e=>e!==ep&&titles(row).includes(episodeKey(e.title))))return;
+  return row;
 }

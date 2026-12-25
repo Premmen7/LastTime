@@ -72,6 +72,24 @@ export function extractNotes(input:Input,index:number,notes:EpisodeNotes):Episod
   });
   return validateNotes(input,index,{notes:extracted,cast:checked.cast});
 }
+// A film's plot is far longer than an episode's, and eight notes left out most
+// of the second half. Use every filtered sentence of the main account instead.
+// A sentence that opens with a pronoun stays with the one before it.
+export function plotNotes(input:Input,index:number,notes:EpisodeNotes):EpisodeNotes{
+  const source=input.sources[index];
+  const checked=validateNotes(input,index,notes);
+  const place=(id:string)=>Number(id.split(".")[1]);
+  const groups:EvidenceNote[]=[];
+  for(const p of source.passages.filter(p=>p.provider===source.passages[0].provider)){
+    const last=groups.at(-1),joined=last?last.text+" "+p.text:"";
+    if(last&&last.ids.length<3&&place(p.id)===place(last.ids.at(-1)!)+1&&
+      /^(?:[^,]{1,60}, )?(?:he|she|they|it|his|her|their)\b/i.test(p.text)&&safe(input,index,joined)){
+      last.text=joined;
+      last.ids.push(p.id);
+    }else groups.push({text:p.text,ids:[p.id]});
+  }
+  return {episode:source.episode,notes:groups,cast:checked.cast};
+}
 type Extraction={notes:{text:string;ids:number[]}[];cast:(Person & {ids:number[]})[]};
 // Refresh only the affected episode caches. An open ending must distinguish
 // what is visible from what a viewer might infer.
@@ -191,7 +209,8 @@ export async function episodeNotes(slug:string,input:Input,send:Send,signal:Abor
     }
   }));
   if(error) throw error;
-  if(result.length){
+  // Films already use the whole plot, so they need no separate ending note.
+  if(result.length&&!input.films){
     const i=result.length-1;
     const tail=closingWindow(input.sources[i],result[i]);
     if(tail){

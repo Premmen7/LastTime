@@ -18,13 +18,15 @@ function distance(a:string,b:string) {
   return rows[a.length][b.length];
 }
 
-export function searchShows<T extends {name:string}>(items:readonly T[],query:string) {
+export function searchShows<T extends {name:string;films?:string[]|null}>(items:readonly T[],query:string) {
   const needle=words(query).join("").slice(0,100);
-  const exact=items.filter(item=>words(item.name).join("").includes(needle));
+  const exact=items.filter(item=>[item.name,...item.films??[]].some(name=>words(name).join("").includes(needle)));
   if(exact.length) return {matches:exact,suggestions:[]};
   const ranked=items.map(item=>{
-    const parts=words(item.name);
-    const terms=[parts.join(""),...parts];
+    const terms=[item.name,...item.films??[]].flatMap(name=>{
+      const parts=words(name);
+      return [parts.join(""),...parts];
+    });
     return {item,edits:Math.min(...terms.map(term=>distance(needle,term)))};
   }).sort((a,b)=>a.edits-b.edits);
   const limit=needle.length<4 ? 0 : needle.length<9 ? 1 : 2;

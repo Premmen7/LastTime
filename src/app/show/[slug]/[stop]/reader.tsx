@@ -1,12 +1,20 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { episodeId, type Show, maze, recapPath, sizes, type Choice, type Recap, type Reminder, type StoryLine, type Size } from "@/lib/catalog";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { episodeId, type Labels, type Show, maze, recapPath, sizes, type Choice, type Recap, type Reminder, type StoryLine, type Size } from "@/lib/catalog";
 import { Icon } from "../../../ui";
+
+// Present only for a film series.
+const Films = createContext<Labels | undefined>(undefined);
+function FirstSeen({code}: {code: string}) {
+  const films = useContext(Films);
+  return <>Earliest mention in available {films ? "film" : "episode"} summaries · {films?.stops[code] ?? code}</>;
+}
 
 function Report({choice}: {choice: Choice}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState<"idle" | "saving" | "done" | "error">("idle");
+  const [problem, setProblem] = useState("");
   if (status === "done") return <p className="thanks" role="status"><Icon name="check" size={18}/>Report saved. Thank you.</p>;
   return <>
     <button className="report" onClick={()=>dialog.current?.showModal()}><Icon name="flag" size={17}/>Report a spoiler or mistake</button>
@@ -18,15 +26,19 @@ function Report({choice}: {choice: Choice}) {
         try {
           const response = await fetch("/api/report", {method:"POST",headers:{"Content-Type":"application/json"},
             body: JSON.stringify({...choice, reason:form.get("reason"), note:form.get("note")})});
-          if(!response.ok) throw new Error();
+          if(!response.ok) {
+            setProblem((await response.json().catch(()=>null))?.error ?? "");
+            setStatus("error");
+            return;
+          }
           dialog.current?.close(); setStatus("done");
-        } catch { setStatus("error"); }
+        } catch { setProblem(""); setStatus("error"); }
       }}>
         <button type="button" className="close" aria-label="Close" onClick={()=>dialog.current?.close()}><Icon name="close"/></button>
         <h2 id="report-title">Report a problem</h2>
         <label>What happened?<select name="reason"><option value="spoiler">A spoiler</option><option value="mistake">A mistake</option></select></label>
         <label>Details (optional)<textarea name="note" maxLength={1000} rows={4} placeholder="Which sentence should we check?"/></label>
-        {status==="error" && <p role="alert">Couldn’t save your report. Please try again.</p>}
+        {status==="error" && <p role="alert">{problem || "Couldn’t save your report. Please try again."}</p>}
         <button className="primary" disabled={status==="saving"}>Save report</button>
       </form>
     </dialog>
@@ -74,7 +86,7 @@ function Character({person}: {person: Reminder}) {
     </button>
     <span id={id} hidden={!tip} role="tooltip" className="character-tip" data-above={tip?.above}
       style={tip ? {left:tip.left, top:tip.top, transform:tip.above ? "translateY(-100%)" : undefined} : undefined}>
-      {person.description} <small>Earliest mention in available episode summaries · {person.first}</small>
+      {person.description} <small><FirstSeen code={person.first}/></small>
     </span>
   </span>;
 }
@@ -96,6 +108,7 @@ function Prose({lines}: {lines: StoryLine[]}) {
 function ReadingTools({show, choice, lines}: {show:Show; choice: Choice; lines: StoryLine[]}) {
   const [status, setStatus] = useState("");
   const [manual, setManual] = useState("");
+  const films = useContext(Films);
   const words = lines.reduce((n,l)=>n+l.text.trim().split(/\s+/).length,0);
   const seconds = Math.ceil(words / 3); // 180 words/minute, including the final box.
   const time = seconds < 60 ? seconds+" sec" : Math.floor(seconds/60)+" min"+(seconds%60 ? " "+seconds%60+" sec" : "");
@@ -103,7 +116,7 @@ function ReadingTools({show, choice, lines}: {show:Show; choice: Choice; lines: 
     setStatus("");
     setManual("");
     const url = window.location.href;
-    const title = show.name + " through " + episodeId(choice) + " · LastTime";
+    const title = show.name + " through " + (films?.stops[episodeId(choice)] ?? episodeId(choice)) + " · LastTime";
     if (share && navigator.share) {
       try { await navigator.share({title,url}); return; }
       catch (error) { if (error instanceof Error && error.name === "AbortError") return; }
@@ -135,7 +148,7 @@ function Cast({people}: {people: Reminder[]}) {
     <summary>Also in the story</summary>
     <dl className="reminders" id={id}>{people.slice(0,expanded ? undefined : 5).map(c => <div key={c.name}>
       <dt><Character person={c}/></dt>
-      <dd><small>Earliest mention in available episode summaries · {c.first}</small></dd>
+      <dd><small><FirstSeen code={c.first}/></small></dd>
     </div>)}</dl>
     {people.length>5 && <button className="cast-more" aria-expanded={expanded} aria-controls={id}
       onClick={()=>setExpanded(!expanded)}>{expanded ? "Show fewer" : "Show all"}</button>}
@@ -144,6 +157,8 @@ function Cast({people}: {people: Reminder[]}) {
 
 function RecapBody({show, choice, recap}: {show:Show; choice: Choice; recap: Recap}) {
   const {premise, lines, others, credits} = recap;
+  const films = useContext(Films);
+  const code = (tag: string) => films?.stops[tag] ?? tag;
   const ending=recap.whereYouLeftOff ?? [];
   const body=premise ? [premise,...lines] : lines;
   const all=[...body,...ending];
@@ -160,7 +175,7 @@ function RecapBody({show, choice, recap}: {show:Show; choice: Choice; recap: Rec
         {premise && <p className="premise"><Prose lines={[premise]}/></p>}
         {Array.from(groups, ([season, points]) =>
           <section key={season} className="recap-season">
-            <h2>Season {season}</h2>
+            <h2>{films?.seasons[Number(season)] ?? "Season "+season}</h2>
             <p><Prose lines={points}/></p>
           </section>)}
       </>}
@@ -172,18 +187,18 @@ function RecapBody({show, choice, recap}: {show:Show; choice: Choice; recap: Rec
     <footer className="sources">
       {!!others?.length && <Cast people={others}/>}
       <details>
-        <summary>Episode tags</summary>
-        {all.map((line,i) => <p className="tagged" key={i}><b>{line.episodes?.join(", ") ?? line.tag}</b>{line.text}</p>)}
+        <summary>{films ? "Film tags" : "Episode tags"}</summary>
+        {all.map((line,i) => <p className="tagged" key={i}><b>{line.episodes?.map(code).join(", ") ?? code(line.tag)}</b>{line.text}</p>)}
       </details>
-      <details><summary>Episode sources</summary>
+      <details><summary>{films ? "Film sources" : "Episode sources"}</summary>
         <p>Contributors’ text was summarised and changed.</p>
         {credits.map(c=> <div key={c.episode+c.provider}>
           <a href={c.url} target="_blank" rel="noreferrer">
-            <b>{c.episode} · {c.title} ↗</b> Opens {c.provider==="wikipedia"?"Wikipedia":"Fandom"}, may contain spoilers past your stop.</a>
+            <b>{films ? c.title : c.episode+" · "+c.title} ↗</b> Opens {c.provider==="wikipedia"?"Wikipedia":"Fandom"}, may contain spoilers past your stop.</a>
           {c.license&&<a href={c.license.url}>{c.license.text}</a>}
         </div>)}
       </details>
-      <p>Episode data from <a href={maze(show)}>TVmaze</a>. Adapted from {Array.from(new Set(credits.map(c=>c.provider))).map((provider, i)=>
+      <p>{!films && <>Episode data from <a href={maze(show)}>TVmaze</a>. </>}Adapted from {Array.from(new Set(credits.map(c=>c.provider))).map((provider, i)=>
         <span key={provider}>{i>0?" and ":""}{provider==="wikipedia"?"Wikipedia":"Fandom"} contributors</span>)}. <Link href="/credits">CC BY-SA · Credits</Link></p>
       <Report choice={choice}/>
     </footer>
@@ -195,7 +210,8 @@ function Reader({choice, onReady}: {choice: Choice; onReady: (recap: Recap) => v
   const [error, setError] = useState("");
   const [paused, setPaused] = useState("");
   const [attempt,setAttempt] = useState(0);
-  const [progress,setProgress] = useState("Reading episodes");
+  const reading = useContext(Films) ? "Reading film plots" : "Reading episodes";
+  const [progress,setProgress] = useState(reading);
   useEffect(()=>{
     const scope = new AbortController();
     let poll: ReturnType<typeof setTimeout>;
@@ -218,7 +234,7 @@ function Reader({choice, onReady}: {choice: Choice; onReady: (recap: Recap) => v
         if (res.status === 202 && json.pending && typeof json.job === "string" && json.job) {
           job = json.job;
           setProgress(json.stage==="checking" ? "Checking facts" :
-            json.stage==="writing" ? "Writing recap" : "Reading episodes");
+            json.stage==="writing" ? "Writing recap" : reading);
           poll = setTimeout(load,3000);
           return;
         }
@@ -247,13 +263,13 @@ function Reader({choice, onReady}: {choice: Choice; onReady: (recap: Recap) => v
       clearTimeout(deadline);
       scope.abort();
     };
-  },[choice,attempt,onReady]);
+  },[choice,attempt,onReady,reading]);
   if (paused) return <div className="empty" role="status">
     <h2>{paused}</h2>
     <p>Try a saved length or come back later.</p>
   </div>;
   if (error) return <div className="empty" role="alert"><p>{error}</p>
-    <button onClick={()=>{setError("");setProgress("Reading episodes");setAttempt(attempt+1);}}>Try again</button>
+    <button onClick={()=>{setError("");setProgress(reading);setAttempt(attempt+1);}}>Try again</button>
   </div>;
   return <div className="loading" role="status"><div className="glow"/>{progress}…
     <p>You can leave this page and return to the same recap.</p>
@@ -262,7 +278,7 @@ function Reader({choice, onReady}: {choice: Choice; onReady: (recap: Recap) => v
 
 type Copies = Partial<Record<Size, Recap>>;
 
-export default function RecapTabs({show, choice, saved}: {show:Show; choice: Choice; saved: Copies}) {
+export default function RecapTabs({show, choice, saved, labels}: {show:Show; choice: Choice; saved: Copies; labels?: Labels}) {
   const [length,setLength] = useState(choice.length);
   const [generated,setGenerated] = useState<Copies>({});
   const selected = useMemo(() => ({...choice, length}), [choice,length]);
@@ -271,7 +287,7 @@ export default function RecapTabs({show, choice, saved}: {show:Show; choice: Cho
   }, [length]);
   const current = saved[length] ?? generated[length];
   const path = recapPath(choice);
-  return <>
+  return <Films.Provider value={labels}>
     <div className="lengths" role="group" aria-label="Recap length">
       {(Object.keys(sizes) as Size[]).map(id => {
         const href = path + (id === "standard" ? "" : "?length=" + id);
@@ -298,5 +314,5 @@ export default function RecapTabs({show, choice, saved}: {show:Show; choice: Cho
     {current ? <RecapBody show={show} key={length} choice={selected} recap={current}/>
       : <Reader key={length} choice={selected} onReady={remember}/>}
     </div>
-  </>;
+  </Films.Provider>;
 }

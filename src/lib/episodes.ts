@@ -3,7 +3,7 @@ import { unstable_cache } from "next/cache";
 import { database } from "./database";
 import type { Episode } from "./episode-options";
 import { MIN_PLOT_WORDS } from "../../scripts/sources/parse";
-import { sizes, type Choice, type Selection } from "./catalog";
+import { episodeId, sizes, type Choice, type Labels, type Selection } from "./catalog";
 
 const catalogEpisodes = unstable_cache(async (slug: string) => {
   const { rows } = await database().query<{episodes: (Episode & {words:number})[]}>(
@@ -26,6 +26,14 @@ export function validSelection(v: unknown): v is Selection {
   const s = v as Selection;
   return typeof s.slug === "string" && /^[a-z0-9-]{1,100}$/.test(s.slug) &&
     Number.isSafeInteger(s.season) && s.season > 0 && Number.isSafeInteger(s.episode) && s.episode > 0;
+}
+
+// Only the films up to the stop, so a later title never reaches the page.
+export async function filmLabels(s: Selection): Promise<Labels> {
+  const rows = await numbered(s.slug);
+  const seen = rows.slice(0, rows.findIndex(e => e.season === s.season && e.episode === s.episode) + 1);
+  return { stops: Object.fromEntries(seen.map(e => [episodeId({ ...e, slug: s.slug }), e.title])),
+    seasons: Object.fromEntries(seen.map(e => [e.season, e.group ?? e.title])) };
 }
 
 export async function episodeAt(s: Selection) {

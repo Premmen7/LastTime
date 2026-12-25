@@ -5,7 +5,7 @@ import {cacheKey} from "../../src/lib/recap-key";
 import {ceiling} from "../../src/lib/usage";
 import { shows, poster } from "../../src/lib/catalog";
 import { unlockedTitles } from "../../src/lib/episode-options";
-import { sameOrigin, visitorIp } from "../../src/lib/request";
+import { boundedText, sameOrigin, visitorIp } from "../../src/lib/request";
 import { loadShow, prepare, showFile } from "../recap/sources";
 
 test("initial and incremental title payloads stop at the selected episode and stay in season", () => {
@@ -36,6 +36,13 @@ test("local requests use the peer, Vercel uses the platform header and HTTPS ori
     assert.ok(!sameOrigin("lasttime.vercel.app", "http://lasttime.vercel.app"));
     assert.ok(!sameOrigin("lasttime.vercel.app", "https://foreign.example"));
   } finally { process.env = original; }
+});
+
+test("oversized request bodies are refused without trusting their declared length",async()=>{
+  const post=(body:string)=>new Request("http://127.0.0.1",{method:"POST",body,headers:{"content-length":"1"}});
+  assert.equal(await boundedText(post("password=é"),64),"password=é");
+  assert.equal(await boundedText(post("x".repeat(65)),64),undefined);
+  assert.equal(await boundedText(new Request("http://127.0.0.1",{method:"POST"}),64),"");
 });
 
 test("20 separate audited shows qualify and only eligible words reach the generator", async () => {

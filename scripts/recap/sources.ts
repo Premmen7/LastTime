@@ -10,7 +10,7 @@ export type Stop = { show: string; season: number; episode: number; length: Leng
 import type { Evidence } from "../sources/storage";
 import { allowed, MIN_PLOT_WORDS, wordCount } from "../sources/parse";
 type Episode = Audit["episodes"][number] | Evidence["episodes"][number];
-export const unavailable="A full recap isn't available for this episode yet";
+export const unavailable="A full recap isn't available up to this point yet";
 
 export const tag = (e: { season: number; episode: number | null }) => "S" + e.season + "E" + e.episode;
 const normalize = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -25,12 +25,27 @@ const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 export function sentences(text: string) {
   // Protect common honorifics that ICU sometimes treats as sentence boundaries.
   const protectedText = text.replace(/\b(Mr|Mrs|Ms|Dr|Prof|St|Capt|Lt|Sgt|Gen)\.(?=\s+\p{Lu})/gu, "$1\uE000");
-  return Array.from(segmenter.segment(protectedText), x => x.segment.replaceAll("\uE000", ".").trim()).filter(Boolean);
+  const parts = Array.from(segmenter.segment(protectedText), x => x.segment.replaceAll("\uE000", "."));
+  // Keep a quotation of several sentences in one piece. A quote mark that
+  // isn't closed soon is a typo in the source, so it joins nothing.
+  // Neither does one still open at the end of its paragraph.
+  const whole: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    let text = parts[i], end = i;
+    while (openQuote(text) && !text.includes("\n") && end < parts.length - 1 && end - i < 4) text += parts[++end];
+    if (end > i && !openQuote(text)) { whole.push(text); i = end; }
+    else whole.push(parts[i]);
+  }
+  return whole.map(text => text.trim()).filter(Boolean);
+}
+export function openQuote(text: string) {
+  const count = (mark: string) => text.split(mark).length - 1;
+  return count('"') % 2 === 1 || count("“") > count("”");
 }
 
 // Only plot sections are exported by the audit. Also guard against headings embedded in text.
 const unsafeHeading = /^\s*(?:#{1,6}|=+)?\s*(?:trivia|behind[- ]the[- ]scenes|production|reception|cast(?: and crew)?|gallery|references|notes|continuity|foreshadowing|spoilers?|external links|future (?:episodes?|seasons?)|season\s+\d+)\b\s*[:=\]#]*\s*$/im;
-const forward = /\b(?:seasons?\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|(?:first|second|third|fourth|fifth|sixth|later|following|next|future|subsequent|upcoming|final)\s+(?:seasons?|episodes?|installments?|chapters?)|(?:in|by|during|from)\s+(?:the\s+)?(?:series|season)\s+finale|S\d+E\d+|episodes?\s+\d+|spoilers?|foreshadow\w*|will (?:later|eventually|go on to)|would (?:later|go on to)|later (?:revealed|identified|confirmed|known|shown|learned|turns out)|(?:as|we) (?:we )?(?:later learn|will see)|unbeknownst to the audience|behind[- ]the[- ]scenes|trivia|is dedicated to the memory)\b/i;
+const forward = /\b(?:seasons?\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|(?:first|second|third|fourth|fifth|sixth|later|following|next|future|subsequent|upcoming|final)\s+(?:seasons?|episodes?|installments?|chapters?)|(?:in|by|during|from)\s+(?:the\s+)?(?:series|season)\s+finale|S\d+E\d+|episodes?\s+\d+|spoilers?|foreshadow\w*|will (?:later|eventually|go on to)|would (?:later|go on to)|later (?:revealed|identified|confirmed|known|shown|learned|turns out)|(?:as|we) (?:we )?(?:later learn|will see)|unbeknownst to the audience|(?:next|later|following|subsequent|upcoming) (?:films?|movies?)|in (?:the|a) (?:sequel|prequel)|behind[- ]the[- ]scenes|trivia|is dedicated to the memory)\b/i;
 export const hints = (text: string) => forward.test(text) || /\b(?:sets? the stage|paves? the way|little (?:does|do|did)|yet to come|what (?:awaits|lies ahead|comes next)|only the beginning|in (?:a )?future (?:episode|season)|later in the (?:show|series|season)|will be revealed)\b/i.test(text);
 function plot(text: string) {
   const at = text.search(unsafeHeading);
@@ -42,6 +57,9 @@ const common = new Set(("A An The And Or But Yet So This That These Those He She
   "I We You In At On As By To From For Of With After Before During Then When While Meanwhile Later " +
   "Back Once Upon Soon Now Outside Inside There However Despite Following Elsewhere Finally Another " +
   "Afterwards Instead Both Together Still Although If Unable Having With No Without Unknown Not Learning " +
+  // Function words only. A word that could be a name or a place stays guarded.
+  "All Along Although Any Around Because Every Everybody Everyone Everything Here How Many Most Neither Nobody " +
+  "None Nothing Out Since Some Somehow Someone Something Through Throughout Thus Until What Where Whether Which Who Why " +
   "Over Under Seeking Upon Returning Determined Desperate Worried Knowing Trying Seeing " +
   "Mr Mrs Ms Dr Sgt Lt Capt Gen One Two Several Things Suddenly Eventually Initially Finally").split(" "));
 export function names(text: string) {
@@ -144,7 +162,8 @@ export function prepare(audit: Audit|Evidence, stop: Stop) {
     return {episode,provider:primary?.provider??"wikipedia",url:primary?.url??"",license:primary?.license,
       revision:primary?.revision??null,credits,passages:windows};
   });
-  return { stop: { ...stop, show: audit.show }, sources, dropped, laterNames };
+  const films = audit.episodes.some(ep => "year" in ep);
+  return { stop: { ...stop, show: audit.show }, films, sources, dropped, laterNames };
 }
 export type Input = ReturnType<typeof prepare>;
 

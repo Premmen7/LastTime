@@ -1,12 +1,12 @@
 import {after,type NextRequest} from "next/server";
-import {jsonPost,visitorIp} from "@/lib/request";
+import {jsonPost,requestIp} from "@/lib/request";
 import {transaction} from "@/lib/database";
 import {ingestStatus,runIngest,startIngest} from "@/lib/ingests";
 
 export const maxDuration=300;
 const reply=(value:unknown,status=200)=>Response.json(value,{status,headers:{"Cache-Control":"no-store"}});
 export async function POST(req:NextRequest){
-  const ip=visitorIp("127.0.0.1",req.headers.get("x-vercel-forwarded-for")??undefined);
+  const ip=requestIp(req);
   if(!jsonPost(req)||!ip)return reply({error:"Open LastTime to add a show."},403);
   const tv=(await req.json().catch(()=>null))?.id;
   if(!Number.isSafeInteger(tv)||tv<=0||tv>2147483647)return reply({error:"Invalid show."},400);

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { check, checkV1, client, model, readKey, review, type Call, type LegacyVerdict, type Verdict } from "./engine";
 import { fixtures } from "./fixtures";
+import { approvedCap, Ledger, maximum } from "./budget";
 import { models, pool, restore, save } from "./pipeline";
 import { loadShow, prepare, tag } from "./sources";
 
@@ -16,11 +17,14 @@ export type Probe = {
 };
 
 async function main() {
+  const cap = approvedCap(5);
   await mkdir(dir, { recursive: true });
+  const ledger = new Ledger(join(dir, "probe-budget.json"), cap);
   const key = await readKey(root);
   await pool(fixtures, 2, async fixture => {
     const n = fixtures.indexOf(fixture);
     const path = join(dir, "probe-" + n + ".json");
+    const row = ledger.start("probe-" + n, "probe");
     const run = await restore<Probe>(path, { fixture, calls: [], results: {} });
     if (JSON.stringify(run.fixture) !== JSON.stringify(fixture)) throw new Error("Stale fixture " + n);
     const stop = { ...fixture, season: 1, length: "short" as const };
@@ -33,6 +37,7 @@ async function main() {
     for (const variant of variants) {
       if (run.results[variant]) continue;
       const ask = client(key, async call => { run.calls.push(call); await save(path, run); },
+        (m, request) => ledger.reserve(row, maximum(m, request)),
         variant === "v1" ? model : variant);
       if (variant === "v1") {
         const verdicts = await checkV1(input, points, ask);

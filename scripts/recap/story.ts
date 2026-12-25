@@ -1,7 +1,7 @@
 import {bindRoles,roster,type Ref as Reference} from "./roles";
 import { storyRequest, type Send } from "./messages";
-import { extractNotes, validateNotes, type EpisodeNotes, type Person } from "./notes";
-import { hints, sentences, tag, type Input } from "./sources";
+import { extractNotes, plotNotes, validateNotes, type EpisodeNotes, type Person } from "./notes";
+import { hints, names, openQuote, sentences, tag, type Input } from "./sources";
 
 export type Story={
   premise:string;
@@ -25,16 +25,30 @@ export function references(input:Input,notes:EpisodeNotes[],archived=false):Refe
   if(notes.length!==input.sources.length||notes.some((n,i)=>n.episode!==input.sources[i].episode))
     throw new VerificationError("Wrong notes for this stop");
   return notes.flatMap((note,i)=>{
-    const n=archived?validateNotes(input,i,note):extractNotes(input,i,note);
+    const n=archived?validateNotes(input,i,note):input.films?plotNotes(input,i,note):extractNotes(input,i,note);
     return [...n.notes,...n.cast.map(c=>({text:c.name+" — "+c.role,person:{name:c.name,role:c.role},ids:c.ids}))].map(r=>({...r,episode:n.episode}));
   });
 }
 
+// An unpaired quote mark would join its line to a later one.
+const paired=(text:string)=>openQuote(text)?text.replace(/["“”]/g,""):text;
+const proof=(ids:number[],refs:Reference[])=>Array.isArray(ids)?ids.map(id=>refs[id-1]?.text??"").join(" "):"";
+// Slips that need no judgement. This runs before review, so the checker reads
+// the corrected line. A story can contain real notes, so check the evidence.
+export function tidy(text:string,evidence=""){
+  const line=paired(text)
+    .replace(/(?<![\p{L}\p{N}.'’-])a(?= (?!(?:one|once|eu\p{L}*|ewes?|ouija)\b)[aeio]\p{L})/giu,(a,at:number)=>
+      a==="a"?"an":at===0?"An":a);
+  if(/\bnotes\b/i.test(evidence))return line;
+  const plain=line.replace(/\b(?:the|these) notes (?:also )?(?:say|show|state|indicate|reveal|confirm|mention)(?: that)? /gi,"")
+    .replace(/\baccording to the notes, /gi,"");
+  return plain===line?line:plain.replace(/^\p{Ll}/u,c=>c.toUpperCase());
+}
 export function assemble(draft:Draft,refs:Reference[]):Story{
   const sentenceEpisodes:string[][]=[],sentenceRefs:number[][]=[];
   const cast=(draft.cast??[]).map(({name,role})=>({name,role}));
   function prose(rows:Line[]){
-    return rows.flatMap(row=>sentences(row.text).map(text=>{
+    return rows.flatMap(row=>sentences(tidy(row.text,proof(row.refs,refs))).map(text=>{
       if(!Array.isArray(row.refs)||!row.refs.length||row.refs.some(id=>!Number.isInteger(id)||!refs[id-1]))
         throw new VerificationError("Invalid note reference. Cite the integer note numbers.");
       sentenceRefs.push(row.refs);
@@ -72,8 +86,74 @@ export function guard(input:Input,story:Story){
   }
 }
 
+// Take out only the sentences that fail the spoiler filter, before any reviewer
+// or reader sees them. If that empties a season or the ending, the guard still
+// rejects the draft.
+function withoutUnsafe(input:Input,story:Story){
+  const rows=parts(story),blocks=layout(story);
+  const why=rows.map(text=>/[\[\]|]/.test(text)?"markup":hints(text)?"forward reference":input.laterNames(text).length?"later name":"");
+  if(rows.length!==story.sentenceRefs?.length||!why.some(Boolean))return {story,removed:[] as string[]};
+  const paragraph=(n:number)=>rows.filter((_,i)=>blocks[i]===n&&!why[i]).join(" ");
+  const keep=<T,>(values:T[])=>values.filter((_,i)=>!why[i]);
+  return {removed:why.filter(Boolean),story:{...story,premise:paragraph(0),whereYouLeftOff:paragraph(-1),
+    seasons:story.seasons.map(({season})=>({season,paragraph:paragraph(season)})),
+    sentenceRefs:keep(story.sentenceRefs),sentenceEpisodes:keep(story.sentenceEpisodes)}};
+}
+
+const flashback=/\b(?:earlier|previously|before|flashback|recalls?|remember\w*|years? ago)\b/i;
+// Lines that jump to another episode without a time cue. Cast evidence isn't an
+// event, so an introduction cannot change the order. Keep the largest set already
+// in order, so one line that jumps ahead is picked instead of every line after it.
+function jumps<T extends {text:string;refs:number[]}>(lines:T[],season:number,refs:Reference[]){
+  const beats=lines.flatMap(line=>{
+    const numbers=line.refs.map(id=>refs[id-1]).filter(r=>!r.person&&r.episode.startsWith("S"+season+"E"))
+      .map(r=>Number(r.episode.split("E")[1]));
+    if(!numbers.length||flashback.test(line.text))return [];
+    return [{line,event:Math.max(...numbers),count:1,from:-1}];
+  });
+  beats.forEach((beat,i)=>beats.slice(0,i).forEach((prior,j)=>{
+    if(prior.event<=beat.event&&prior.count+1>beat.count){beat.count=prior.count+1;beat.from=j;}
+  }));
+  const ordered=new Set<T>();
+  for(let i=beats.findIndex(b=>b.count===Math.max(...beats.map(x=>x.count)));i>=0;i=beats[i].from)ordered.add(beats[i].line);
+  return beats.map(b=>b.line).filter(line=>!ordered.has(line));
+}
+// A line belongs to the season its events come from, in story order. Move a
+// misplaced one before review, so the checker reads the final arrangement. Within
+// a season, leave a line alone if it or the next one needs its neighbour.
+export function placeLines(story:Story,refs:Reference[]):Story{
+  const blocks=layout(story);
+  const rows=parts(story).map((text,i)=>{
+    const ids=story.sentenceRefs![i],events=ids.filter(id=>!refs[id-1].person);
+    return {text,refs:ids,codes:story.sentenceEpisodes[i],block:blocks[i],last:Math.max(0,...events),
+      seasons:events.map(id=>Number(refs[id-1].episode.slice(1).split("E")[0]))};
+  });
+  const strays=rows.filter(r=>r.block>0&&r.seasons.length&&!r.seasons.includes(r.block)&&!flashback.test(r.text)&&
+    story.seasons.some(s=>s.season===Math.max(...r.seasons)));
+  for(const {season} of story.seasons){
+    const own=rows.filter(r=>r.block===season&&!strays.includes(r));
+    strays.push(...jumps(own,season,refs).filter(r=>{
+      const next=own[own.indexOf(r)+1];
+      return !leans(r.text)&&!(next&&leans(next.text));
+    }));
+  }
+  if(!strays.length)return story;
+  const stay=rows.filter(r=>!strays.includes(r));
+  const block=(n:number)=>stay.filter(r=>r.block===n);
+  for(const stray of strays){
+    if(!stray.seasons.includes(stray.block))stray.block=Math.max(...stray.seasons);
+    const home=block(stray.block),next=home.find(r=>r.last>stray.last);
+    stay.splice(next?stay.indexOf(next):home.length?stay.indexOf(home.at(-1)!)+1:stay.length,0,stray);
+  }
+  const ordered=[0,...story.seasons.map(s=>s.season),-1].flatMap(block);
+  const paragraph=(n:number)=>block(n).map(r=>r.text).join(" ");
+  return {...story,premise:paragraph(0),whereYouLeftOff:paragraph(-1),
+    seasons:story.seasons.map(({season})=>({season,paragraph:paragraph(season)})),
+    sentenceRefs:ordered.map(r=>r.refs),sentenceEpisodes:ordered.map(r=>r.codes)};
+}
+
 export type Decision={index:number;text:string;refs:number[];reason:string;supported:boolean;round:"check"|"recheck";dropped?:string};
-const reviewRules=`Read the entire recap in order. For EACH line answer: does it say only what its own referenced checked notes say? Return exactly one verdict per supplied 1-based index. Use ONLY that line's refs as factual support. Other lines may resolve names and pronouns, never supply missing facts. An episode label is not proof. Each cited episode must contribute to the line. Accept accurate paraphrase, compression and combinations of these notes. A shortened name is fine when unambiguous. Check every actual assertion, including roles, actor, recipient, causes, deaths, intentions, time and outcomes. Do not turn an allegation into a fact, an offer into a deal or change who revealed something to whom. Do not require extra introductions, backstory, particular wording, coverage or length. Ignore omissions. No outside knowledge. Look specifically for reversals of actor and recipient, before/after, in time versus late, indirect versus explicit disclosures, and confusion between a flashback and the cause of a present event. Reject any mismatch. Never invent an antecedent for an unclear pronoun. Check each statement against the exact excerpts. For supported lines give only the proving note numbers as the reason. For unsupported lines name the specific unsupported detail in at most 15 words.`;
+const reviewRules=`Read the entire recap in order. For EACH line answer: does it say only what its own referenced checked notes say? Return exactly one verdict per supplied 1-based index. Use ONLY that line's refs as factual support. Other lines may resolve names and pronouns, never supply missing facts. An episode label is not proof. Each cited episode must contribute to the line. Accept accurate paraphrase, compression and combinations of these notes. A shortened name is fine when unambiguous. Check every actual assertion, including roles, actor, recipient, causes, deaths, intentions, time and outcomes. Do not turn an allegation into a fact, an offer into a deal or change who revealed something to whom. Do not require extra introductions, backstory, particular wording, coverage or length. Ignore omissions. No outside knowledge. Look specifically for reversals of actor and recipient, before/after, in time versus late, indirect versus explicit disclosures, and confusion between a flashback and the cause of a present event. Reject any mismatch. Never invent an antecedent for an unclear pronoun. Check each statement against the exact excerpts. Write the reason first, then set supported to match it. For supported lines give only the proving note numbers as the reason. For unsupported lines name the specific unsupported detail in at most 15 words. If you cannot name one, the line is supported.`;
 
 function packet(refs:Reference[],ids:number[]){
   return [...new Set(ids)].sort((a,b)=>a-b).map(n=>{
@@ -108,7 +188,9 @@ export async function verifyDraft(input:Input,story:Story,refs:Reference[],send:
     const hits=result.checks.filter(r=>r?.index===row.index),v=hits[0];
     if(hits.length!==1||typeof v.supported!=="boolean"||typeof v.reason!=="string")
       throw new VerificationError("Missing or duplicate review");
-    return {...row,round,supported:v.supported,reason:v.reason.trim()};
+    // Apply the local evidence rules here too, while a repair is still possible.
+    const gap=v.supported?evidenceGap(row.text,row.refs.map(id=>refs[id-1])):undefined;
+    return {...row,round,supported:v.supported&&!gap,reason:gap??v.reason.trim()};
   });
 }
 
@@ -134,7 +216,7 @@ function evidenceGap(text:string,notes:Reference[]){
       const from=(same:boolean)=>terms(events.filter(n=>(n.episode===ep)===same).map(n=>n.text).join(" "));
       const here=from(true),elsewhere=from(false);
       if(![...here].some(word=>line.has(word)&&!elsewhere.has(word)))
-        return "No distinct support from cited episode "+ep;
+        return "A cited episode adds no distinct support";
     }
   }
   const knowledge=/\b(?:discover(?:s|ed)?|learn(?:s|ed|t)?|reali[sz]e[sd]?|finds? (?:out|that)|found (?:out|that)|is told|was told)\b/i;
@@ -143,6 +225,29 @@ function evidenceGap(text:string,notes:Reference[]){
   const exception=/\b(?:except(?:ing)?|all but|other than|sole survivor)\b/i;
   if(exception.test(text)&&!exception.test(proof))
     return "The evidence does not establish the stated exception";
+}
+
+// What a line is worth when the recap is too long: deaths and rape first, then
+// other turning points. What happened most recently counts for a little more (the
+// season at the stop, or the second half of an only season), and so does the
+// line that introduces someone a later line mentions.
+const turn=/\b(?:dies?|dying|death|killed|kills?|killing|murders?|sacrific\w+|destroys?|destroyed|defeats?|defeated|decapitates?|disintegrat\w+|erases?|escapes?|reveals?|discovers?|learns?|betrays?|captured?|captures|marry|marries|joins?|becomes?|surrenders?)\b/i;
+const fatal=/\b(?:dies?|died|dying|dead|deaths?|kill(?:s|ed|ing)?|murder(?:s|ed)?|sacrific\w+|suicide|decapitat\w+|rap(?:e|es|ed))\b/i;
+const event=/\b(?:confess\w*|arrest(?:s|ed)?|attack\w*|assault\w*|shoots?|shot|hang(?:s|ed|ing)|awaken\w*|activates?|reports?|reveal\w*|discover\w*|quits?|resigns?|gropes?|wounds|abandons?|expos(?:es?|ed|ing)|dumps)\b/i;
+const worth=(text:string,recent:boolean,introduces:boolean)=>
+  (fatal.test(text)?4:turn.test(text)||event.test(text)?2:0)+(recent?1:0)+(introduces?1:0);
+// Whether a line needs the one before it to say who "he" or "her" is: the
+// pronoun comes before any name, one name is left to explain both, or "they"
+// follows a single name and no group.
+export function leans(text:string){
+  const he=/\b(?:he|him|his|himself)\b/i,she=/\b(?:she|hers?|herself)\b/i;
+  const first=text.search(/\b(?:he|him|his|himself|she|hers?|herself|they|them|their|themselves)\b/i);
+  if(first<0)return false;
+  const people=names(text),whole=people.filter(n=>!people.some(o=>o!==n&&o.split(" ").includes(n)));
+  const named=Math.min(...whole.map(n=>text.indexOf(n)));
+  const they=text.search(/\bthey\b/i),before=text.slice(0,Math.max(0,they));
+  const alone=they>=0&&whole.filter(n=>before.includes(n)).length<2&&!/\b(?:and|both|two|\p{Ll}+s)\b/u.test(before);
+  return first<named||alone||he.test(text)&&she.test(text)&&whole.length<2;
 }
 
 // Deletion is the only post-review prose operation. Never rewrite a surviving line.
@@ -154,7 +259,6 @@ export function finishStory(input:Input,story:Story,checks:Decision[],refs:Refer
   const kept=()=>checks.filter(c=>c.supported&&!c.dropped);
   const block=(n:number)=>kept().filter(c=>blocks[c.index-1]===n);
   const max=ranges[input.stop.length][1]*1.25;
-  let size=kept().reduce((n,c)=>n+words(c.text),0);
   // When the conclusion repeats a previous sentence, keep the conclusion.
   // Never empty a season or combine claims after review.
   const terms=(text:string)=>new Set(text.toLowerCase().match(/[\p{L}\d]{3,}/gu)??[]);
@@ -169,25 +273,6 @@ export function finishStory(input:Input,story:Story,checks:Decision[],refs:Refer
     if(kept().some(b=>b.index!==c.index&&(blocks[b.index-1]===-1||
         section>0&&b.index<c.index)&&repeats(b.text,c.text))){
       c.dropped="Repeated beat";
-      size-=words(c.text);
-    }
-  }
-  // Preserve setup, season turns and the ending. Prefer cutting middle beats
-  // from longer, earlier seasons. Never make length a publication gate.
-  for(const {season} of story.seasons){
-    for(const c of block(season).slice(1,-1)){
-      if(size<=max)break;
-      c.dropped="Length trim";
-      size-=words(c.text);
-    }
-  }
-  if(input.stop.length==="short"&&size>max){
-    for(const {season} of story.seasons){
-      while(size>max&&block(season).length>1){
-        const cut=block(season)[0];
-        cut.dropped="Length trim";
-        size-=words(cut.text);
-      }
     }
   }
   for(const c of kept()){
@@ -206,20 +291,34 @@ export function finishStory(input:Input,story:Story,checks:Decision[],refs:Refer
     if(block(section).some(b=>b.index>c.index&&b.refs.some(id=>c.refs.includes(id)&&!refs[id-1].person)&&
         content.filter(t=>terms(b.text).has(t)).length>=Math.max(6,content.length*2/3)))c.dropped="Repeated beat";
   }
-  // Avoid jumping back to an earlier episode without a time cue. Cast
-  // evidence isn't an event, so an introduction cannot change the order.
-  for(const {season} of story.seasons){
-    let latest=0;
-    for(const c of block(season)){
-      const ids=c.refs.map(id=>refs[id-1]).filter(r=>!r.person&&r.episode.startsWith("S"+season+"E"));
-      const numbers=ids.map(r=>Number(r.episode.split("E")[1]));
-      if(!numbers.length)continue;
-      const event=Math.max(...numbers);
-      if(event<latest&&!/\b(?:earlier|previously|before|flashback|recalls?|remember\w*|years? ago)\b/i.test(c.text))
-        c.dropped="Unsignalled return to an earlier episode";
-      latest=Math.max(latest,event);
-    }
+  // placeLines already moved what it safely could. Drop any jump that is left.
+  for(const {season} of story.seasons)for(const line of jumps(block(season),season,refs))
+    line.dropped="Unsignalled return to an earlier episode";
+  // Trim last, so nothing is cut for length that another rule already made room
+  // for. Take the least important line first, from the fullest season, spreading the
+  // cuts out (or the longest line, in the shortest recap), and never the one that says who the next line is about. Keep each season's first and
+  // last lines, except in the shortest recap. Length never blocks publication.
+  const latest=story.seasons.at(-1)?.season;
+  const recent=(c:Decision)=>story.seasons.length>1?blocks[c.index-1]===latest:c.index>lines.length/2;
+  const introduces=(c:Decision)=>names(c.text).some(n=>kept().some(o=>o.index>c.index&&literal(n).test(o.text))&&
+    !kept().some(o=>o.index<c.index&&literal(n).test(o.text)));
+  const size=()=>kept().reduce((n,c)=>n+words(c.text),0),trimmed:Decision[]=[];
+  while(size()>max){
+    const cuts=story.seasons.flatMap(({season})=>{
+      const row=block(season);
+      const free=input.stop.length==="short"?row.length>1?row:[]:row.slice(1,-1);
+      return free.filter(c=>{const next=row[row.indexOf(c)+1];return !next||!leans(next.text);})
+        .map(c=>({c,size:row.length,value:worth(c.text,recent(c),introduces(c)),
+          beside:[c.index-2,c.index].filter(i=>checks[i]?.dropped==="Length trim").length}));
+    });
+    cuts.sort((a,b)=>a.value-b.value||b.size-a.size||
+      (input.stop.length==="short"?words(b.c.text)-words(a.c.text):a.beside-b.beside)||a.c.index-b.c.index);
+    if(!cuts.length)break;
+    cuts[0].c.dropped="Length trim";
+    trimmed.unshift(cuts[0].c);
   }
+  // A later, longer cut can leave room for an earlier one. Put back what fits.
+  for(const c of trimmed)if(size()+words(c.text)<=max)c.dropped=undefined;
   const paragraph=(n:number)=>block(n).map(c=>c.text).join(" ");
   const prose=kept().map(c=>c.text);
   const final:Story={premise:paragraph(0),seasons:story.seasons.map(({season})=>({season,paragraph:paragraph(season)})),
@@ -236,6 +335,12 @@ export function finishStory(input:Input,story:Story,checks:Decision[],refs:Refer
 
 const revisionRules=`Repair only the indexed sentences below. Keep the same 1-based index. For each, paraphrase one clear fact directly stated in the offered notes. Remove unsupported clauses and confusing pronouns. Correct a wrong actor, time or outcome precisely. If the claim cannot be repaired, replace it with a different simple supported fact from the given notes for that season. For an ending use a named subject, one action near the end of its own original note, and no backstory. Preserve uncertainty. Never repeat an event from another ending line. Return one complete sentence per correction and only its supporting integer note IDs. Never guess. No markup or episode codes.`;
 
+// A film has many more notes than a repair needs. Offer those around the cited ones.
+function nearest(options:number[],refs:number[],count:number){
+  const gap=(n:number)=>Math.min(...refs.map(r=>Math.abs(r-n)));
+  return [...options].sort((a,b)=>gap(a)-gap(b)).slice(0,count).sort((a,b)=>a-b);
+}
+
 // One edit round. Passing sentences and their exact references never enter
 // the patch and cannot be changed by it.
 async function revise(input:Input,story:Story,refs:Reference[],failures:Decision[],send:Send){
@@ -246,7 +351,7 @@ async function revise(input:Input,story:Story,refs:Reference[],failures:Decision
       story.sentenceEpisodes[c.index-1].includes(r.episode))?[i+1]:[]);
     return {index:c.index,text:c.text,section:section===-1?"ending":section||"premise",
       reason:unsafe(input,c.reason)?"Use one directly supported fact.":c.reason,refs:c.refs,
-      choices:[...new Set([...c.refs,...options.slice(section===-1?-2:-8)])]};
+      choices:[...new Set([...c.refs,...section===-1?options.slice(-2):nearest(options,c.refs,8)])]};
   });
   const result=await send("fix",storyRequest("fix",revisionRules,packet(refs,targets.flatMap(t=>t.choices)),
     {targets},input.stop.length)) as {edits:(Line&{index:number})[]};
@@ -255,10 +360,11 @@ async function revise(input:Input,story:Story,refs:Reference[],failures:Decision
   const rows=parts(story);
   for(const target of targets){
     const matches=result.edits.filter(e=>e.index===target.index);
-    const edit=matches[0];
+    const edit=matches[0]&&{...matches[0],text:tidy(matches[0].text??"",proof(matches[0].refs,refs))};
     if(matches.length!==1||!edit.text||!Array.isArray(edit.refs)||!edit.refs.length||
       edit.refs.some(n=>!target.choices.includes(n))||sentences(edit.text).length!==1)continue;
-    if(unsafe(input,edit.text))throw new VerificationError("Unsafe revision");
+    // Keep the rejected original. The final check removes it.
+    if(unsafe(input,edit.text))continue;
     rows[target.index-1]=edit.text.trim();
     updated.sentenceRefs![target.index-1]=edit.refs;
     updated.sentenceEpisodes[target.index-1]=[...new Set(edit.refs.flatMap(n=>refs[n-1].ids.map(id=>id.split(".")[0])))];
@@ -270,6 +376,24 @@ async function revise(input:Input,story:Story,refs:Reference[],failures:Decision
   return updated;
 }
 
+// A whole plot per film is too much for a long series. The film at the stop
+// keeps everything. The rest share what is left, one note from each stretch of
+// the plot, preferring its latest turning point, and always the last one.
+const filmNotes=240;
+export function filmSelection(films:number[][],text:(id:number)=>string){
+  const stop=films.at(-1)??[];
+  const share=Math.max(4,Math.floor((filmNotes-stop.length)/Math.max(1,films.length-1)));
+  return films.flatMap((ids,film)=>{
+    if(ids===stop||ids.length<=share)return ids;
+    const early=ids.slice(0,-1),size=early.length/(share-1);
+    return [...Array.from({length:share-1},(_,i)=>{
+      const stretch=early.slice(Math.floor(i*size),Math.floor((i+1)*size));
+      if(!film&&!i)return stretch[0];
+      return stretch.findLast(id=>turn.test(text(id)))??stretch[Math.floor(stretch.length/2)];
+    }),ids.at(-1)!];
+  });
+}
+
 export async function writeStory(input:Input,notes:EpisodeNotes[],send:Send,onRetry:(reason:string,rejected?:Story)=>void=()=>{},decisions:Decision[]=[]){
   const refs=references(input,notes),roles=roster(refs,input);
   const byEpisode=new Map<string,number[]>();
@@ -278,7 +402,7 @@ export async function writeStory(input:Input,notes:EpisodeNotes[],send:Send,onRe
   });
   // Reuse the same cached source prefix for every length at this stop.
   const allotment=45;
-  const selected=[...byEpisode.values()].flatMap((ids,i)=>{
+  const selected=input.films?filmSelection([...byEpisode.values()],id=>refs[id-1].text):[...byEpisode.values()].flatMap((ids,i)=>{
     // Retain notes across the whole history, with extra detail at the stop.
     const take=i>=byEpisode.size-2?8:Math.max(1,Math.round(allotment/byEpisode.size));
     if(take===1){
@@ -291,9 +415,14 @@ export async function writeStory(input:Input,notes:EpisodeNotes[],send:Send,onRe
   const seasons=[...new Set(input.sources.map(s=>Number(s.episode.split("E")[0].slice(1))))];
   const [min,max,target]=ranges[input.stop.length];
   const request={seasons,stop:tag(input.stop),closingRefs:byEpisode.get(tag(input.stop))?.slice(-2),
-    length:input.stop.length,words:{min,max,target},roles:roles.map(r=>[r.name,r.role,r.ref])};
+    length:input.stop.length,words:{min,max,target},roles:roles.map(r=>[r.name,r.role,r.ref]),
+    ...(input.films?{films:"This is a film series. Each season number stands for one film or a named group of films. Never write season or episode in the prose. The latest film matters most: its season paragraph must reach the climax and say how it is resolved, including who wins and which main characters die, not only its opening. Put that ahead of early setup."}:{})};
   const result=await send("write",storyRequest("write",writer,packet(refs,selected),request,input.stop.length)) as Draft;
-  const story=assemble(result,refs);
+  const draft=assemble(result,refs);
+  const safe=withoutUnsafe(input,draft),removed=safe.removed;
+  let story=safe.story;
+  // Log only the reason. The removed text may contain a spoiler.
+  if(removed.length)onRetry("Removed before review: "+removed.join(", "));
   // Keep overflow in the season paragraph, without losing any refs or
   // changing the order of the sentences the checker will see.
   const closing=sentences(story.whereYouLeftOff);
@@ -302,8 +431,12 @@ export async function writeStory(input:Input,notes:EpisodeNotes[],send:Send,onRe
     story.seasons.at(-1)!.paragraph+=" "+closing.slice(0,-limit).join(" ");
     story.whereYouLeftOff=closing.slice(-limit).join(" ");
   }
+  if(story.sentenceRefs?.length===parts(story).length)story=placeLines(story,refs);
   const blocked=guard(input,story);
-  if(blocked)throw new VerificationError(blocked);
+  if(blocked){
+    onRetry("Draft blocked: "+blocked,draft);
+    throw new VerificationError(blocked);
+  }
   story.cast=[];
   bindRoles(story,roles,refs);
   const first=await verifyDraft(input,story,refs,send);
@@ -311,8 +444,20 @@ export async function writeStory(input:Input,notes:EpisodeNotes[],send:Send,onRe
   const bad=first.filter(c=>!c.supported);
   if(!bad.length)return finishStory(input,story,first,refs);
   onRetry(bad.map(c=>"Sentence "+c.index+": "+c.reason).join(" | "),story);
-  const revised=await revise(input,story,refs,bad,send);
-  const final=await verifyDraft(input,revised,refs,send,true);
+  let revised=await revise(input,story,refs,bad,send);
+  let final=await verifyDraft(input,revised,refs,send,true);
   decisions.push(...final);
+  // Deleting the only lines of a season or the ending would lose the whole
+  // recap, so repair those once more. Only the new lines take the new verdict.
+  const blocks=layout(revised);
+  const needed=final.filter(c=>!c.supported&&blocks[c.index-1]!==0&&
+    !final.some(o=>o.supported&&blocks[o.index-1]===blocks[c.index-1]));
+  if(needed.length){
+    onRetry("Second repair: "+needed.map(c=>c.index).join(", "),revised);
+    revised=await revise(input,revised,refs,needed,send);
+    const last=await verifyDraft(input,revised,refs,send,true);
+    final=final.map((c,i)=>needed.includes(c)?last[i]:c);
+    decisions.push(...final);
+  }
   return finishStory(input,revised,final,refs);
 }

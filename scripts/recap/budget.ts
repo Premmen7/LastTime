@@ -15,6 +15,15 @@ export function maximum(model:Model, request:{max_tokens:number}) {
     Buffer.byteLength(JSON.stringify(request))+4096,output_tokens:request.max_tokens},model));
 }
 
+// Every paid script needs a cap that the owner approved for that run. It covers
+// everything already recorded in the script's ledger.
+export function approvedCap(max:number,args=process.argv){
+  const cap=Number(args.find(a=>a.startsWith("--cap="))?.slice(6));
+  if(!Number.isFinite(cap)||cap<=0||cap>max)
+    throw new Error("This spends money. Add --cap=USD with the approved amount, up to "+max+".");
+  return cap;
+}
+
 export class Ledger {
   readonly entries:Entry[];
   private readonly cap:number;

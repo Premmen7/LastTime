@@ -1,4 +1,4 @@
-export type Episode = { season: number; episode: number; title: string };
+export type Episode = { season: number; episode: number; title: string; year?: number; group?: string };
 
 // Only episode numbers are public past the selected point. Use the same
 // boundary for initial HTML and every subsequent title request.

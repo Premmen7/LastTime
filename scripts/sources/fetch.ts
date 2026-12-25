@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { License } from "./parse";
 import { database } from "../../src/lib/database";
 
-type Store={
+export type Store={
   read:(key:string)=>Promise<unknown>;
   save:(key:string,data:unknown,host:string,license?:License)=>Promise<void>;
   acquire:(host:string)=>Promise<(pause:number)=>Promise<void>>;
@@ -71,14 +71,14 @@ export function polite(store:Store=postgres,request=fetch,wait:(ms:number)=>Prom
           const response=await request(url.href,{cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(30000),
             headers:{"User-Agent":"LastTime/1.0 (https://lasttime-phi.vercel.app; "+contact+")"}});
           const body=await response.json().catch(()=>null);
-          if(response.status===429||response.status===503||body?.error?.code==="maxlag"){
+          if(response.status===429||response.status===503||["maxlag","cirrussearch-too-busy-error"].includes(body?.error?.code)){
             const retry=response.headers.get("retry-after");
             pause=Math.max(2000*2**attempt,retry ? (/^\d+$/.test(retry)?Number(retry)*1000:Date.parse(retry)-clock())||0 : 0);
             if(attempt===3)throw Error(host+" upstream busy");
           } else {
             if([301,302,404,410].includes(response.status))await store.save(key,{lasttimeMissingStatus:response.status},host);
             if(!response.ok||!body)throw Error(host+" HTTP "+response.status);
-            if(body.error && body.error.code!=="missingtitle")throw Error(host+" API "+body.error.code);
+            if(body.error && !["missingtitle","pagecannotexist","invalidtitle"].includes(body.error.code))throw Error(host+" API "+body.error.code);
             await store.save(key,body,host,license??body.query?.rightsinfo);
             return body as T;
           }
@@ -93,6 +93,9 @@ export function polite(store:Store=postgres,request=fetch,wait:(ms:number)=>Prom
     try{return await run;}finally{if(tails.get(host)===run)tails.delete(host);}
   };
 }
-export const get=polite();
+let client=polite();
+export const get=<T>(address:string,revision?:number,license?:License)=>client<T>(address,revision,license);
+// Scripts can swap the shared database cache for a local one.
+export function setStore(store:Store){client=polite(store);}
 export const api=<T>(site:string,params:Record<string,string>,revision?:number,license?:License)=>get<T>(
   site+(site.endsWith(".fandom.com")?"/api.php?":"/w/api.php?")+new URLSearchParams(params),revision,license);

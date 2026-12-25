@@ -23,10 +23,10 @@ export default async function ShowPage({ params, searchParams }: Props) {
     <div className="show-panel">
       <Poster show={show}/>
       <div className="show-copy">
-        <p className="kicker">{show.year} <i/> {new Set(all.map(e=>e.season)).size} {all.some(e=>e.season>1)?"seasons":"season"}</p>
+        <p className="kicker">{show.year} <i/> {show.films ? all.length+" films" : <>{new Set(all.map(e=>e.season)).size} {all.some(e=>e.season>1)?"seasons":"season"}</>}</p>
         <h1>{show.name}</h1>
         <Picker key={show.slug+":"+season+":"+episode} slug={show.slug} season={season} episode={episode}
-          options={options} initialTitles={titles}/>
+          options={options} initialTitles={titles} films={show.films ? all.map(({season,episode,title,year,group})=>({season,episode,title,year,group})) : undefined}/>
       </div>
     </div>
   </section>;

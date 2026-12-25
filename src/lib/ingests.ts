@@ -23,6 +23,8 @@ export async function startIngest(db:PoolClient, tv:number, ip:string){
     from lasttime.ingests where created>=now()-interval '26 hours'`,[hash]);
   if(Number(counts.daily)>=dailyAdds)return {error:"New shows are paused for today."};
   if(Number(counts.hourly)>=hourlyAdds)return {error:"This network has added three shows this hour. Please try again later."};
+  // Expired source responses are never read again. The seed script clears them too.
+  await db.query("delete from lasttime.source_responses where fetched_at<=now()-interval '7 days'");
   const id=randomUUID();
   await db.query(`insert into lasttime.ingests(id,tvmaze_id,ip,expires,stage,progress)
     values($1,$2,$3,now()+interval '265 seconds','running','Finding episodes')`,[id,tv,hash]);

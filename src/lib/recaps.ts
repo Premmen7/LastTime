@@ -40,7 +40,7 @@ export async function runJob(id: string, q: Choice, input: Input) {
         return (actual:number)=>settleCost(db,id,amount,actual);
       },
       onStage:async next=>{if(stage!==next){stage=next;await persist();}},
-      onRetry:reason=>log({section:"story",reason,retries:Math.min(2,events.length+1)}),
+      onRetry:reason=>log({section:"story",reason,retries:reason.startsWith("Sentence ")?1:0}),
       record:async call=>{
         usd+=call.usd;
         console.info("recap stage",{id,stage:call.stage,model:call.model,ms:call.ms,usd:call.usd});

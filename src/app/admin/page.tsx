@@ -4,14 +4,20 @@ import { todayUsage, dailyLimit } from "@/lib/usage";
 import { Back } from "../ui";
 
 export const metadata = { title: "Admin", robots: { index: false, follow: false } };
-export default async function Admin({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const signedIn = authorized((await cookies()).get(sessionName)?.value);
+export default async function Admin({ searchParams }: { searchParams: Promise<{ error?: string; minutes?: string }> }) {
+  const signedIn = await authorized((await cookies()).get(sessionName)?.value);
+  const { error, minutes } = await searchParams;
+  const wait = Number(minutes);
+  const problem = error === "wait" ? "Too many tries. Wait " +
+      (Number.isSafeInteger(wait) && wait > 1 && wait <= 60 ? wait + " minutes" : "a minute") + ", then try again." :
+    error === "unavailable" ? "Sign-in is unavailable right now. Please try again shortly." :
+    error ? "Couldn’t sign in. Check your password." : "";
   if (!signedIn) return <section className="inner admin">
     <Back/>
     <h1>Admin<span>.</span></h1>
     <form method="post" action="/admin/session">
       <label>Password<input type="password" name="password" required autoComplete="current-password"/></label>
-      {(await searchParams).error && <p role="alert">Couldn’t sign in. Check your password.</p>}
+      {problem && <p role="alert">{problem}</p>}
       <button className="primary">Sign in</button>
     </form>
   </section>;

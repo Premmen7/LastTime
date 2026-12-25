@@ -1,6 +1,6 @@
 import { recapVersion } from "@/lib/recap-version";
 import { after, type NextRequest } from "next/server";
-import { jsonPost, visitorIp } from "@/lib/request";
+import { jsonPost, requestIp, visitorId } from "@/lib/request";
 import { unavailable } from "../../../../scripts/recap/sources";
 import { available, parseChoice } from "@/lib/episodes";
 import { admit, runJob, freshKey } from "@/lib/recaps";
@@ -42,11 +42,10 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   if (!jsonPost(req)) return reply({error:"Open LastTime to continue."},403);
-  const visitor = req.cookies.get("lt-visitor")?.value;
-  if (!visitor || !/^[a-f0-9-]{36}$/.test(visitor))
+  const visitor = visitorId(req);
+  if (!visitor)
     return reply({error:"Allow cookies and refresh to request a recap."},403);
-  // Local Next runs on loopback only. On Vercel visitorIp uses only the platform header.
-  const ip = visitorIp("127.0.0.1",req.headers.get("x-vercel-forwarded-for") ?? undefined);
+  const ip = requestIp(req);
   if (!ip) return reply({error:"Unable to check the hourly limit. Please try again."},503);
   try {
     const choice = await parseChoice(await req.json().catch(()=>null));

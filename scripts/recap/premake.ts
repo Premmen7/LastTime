@@ -1,4 +1,4 @@
-// npx tsx scripts/recap/premake.ts --samples | --finales [--retry-failed]
+// npx tsx scripts/recap/premake.ts --samples | --finales --cap=USD [--retry-failed]
 // Uses the site's versioned cache, never the public route or its quotas.
 import { mkdirSync, openSync, readFileSync, writeFileSync, closeSync, unlinkSync } from "node:fs";
 import { loadEvidence } from "../sources/storage";
@@ -11,7 +11,7 @@ import { pool } from "./pipeline";
 import { prepare } from "./sources";
 import { VerificationError } from "./story";
 import { savePremade } from "./premade-cache";
-import { BudgetStop, Ledger, maximum } from "./budget";
+import { approvedCap, BudgetStop, Ledger, maximum } from "./budget";
 
 const shows=["breaking-bad","severance","the-bear","stranger-things","shogun",
   "the-last-of-us","arcane","the-queens-gambit","chernobyl","the-penguin"];
@@ -43,9 +43,10 @@ function acquire(){
 
 async function main(){
   if(group!=="--samples" && group!=="--finales") throw new Error("Specify --samples or --finales");
+  const cap=approvedCap(2);
   process.loadEnvFile(".env.local");
   if(!process.env.ANTHROPIC_API_KEY) throw new Error("Missing API key");
-  const ledger=new Ledger(folder+"/premake.json");
+  const ledger=new Ledger(folder+"/premake.json",cap);
   const db=database();
   const slugs=group==="--samples" ? [...new Set(samples.map(q=>q.slug))] : shows;
   const rows=await Promise.all(slugs.map(async slug=>({slug,audit:await loadEvidence(slug)})));
@@ -99,5 +100,5 @@ async function main(){
 }
 
 acquire();
-main().catch(err=>{console.error("Pre-generation stopped",err.code??"check configuration or budget");process.exitCode=1;})
+main().catch(err=>{console.error("Pre-generation stopped",err.code??(/--cap/.test(err.message)?err.message:"check configuration or budget"));process.exitCode=1;})
   .finally(async()=>{await closeDatabase();unlinkSync(lock);});

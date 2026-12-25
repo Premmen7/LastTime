@@ -58,3 +58,6 @@ next-env.d.ts
 /data/recap-test/*.jsonl
 *.tmp
 *.tmp.ts
+
+# Saved source API responses used by the import scripts
+/data/source-cache/

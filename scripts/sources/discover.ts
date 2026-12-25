@@ -2,13 +2,16 @@ import { database, transaction } from "../../src/lib/database";
 import {countsFor,evidence} from "./storage";
 import { shows } from "../../src/lib/shows";
 import { api, get, wikipedia, wikidata, tvmaze } from "./fetch";
-import { allowed, episodeKey, extractPlot, key, matchEpisode, pageUrl, table, wordCount,
+import { allowed, episodeKey, extractPlot, key, matchEpisode, matchPosition, pageUrl, table, wordCount,
   MIN_PLOT_WORDS, type License, type Episode, type Source } from "./parse";
 
-type TVShow={id:number;name:string;premiered:string|null;image?:{medium:string};externals?:{imdb?:string};
-  _embedded:{episodes:{season:number;number:number;name:string}[]}};
+type TVShow={id:number;name:string;status?:string;premiered:string|null;image?:{medium:string};externals?:{imdb?:string};
+  _embedded:{episodes:{season:number;number:number;name:string;airstamp?:string|null}[]}};
 type Page={title:string;revid:number;text:{"*":string}};
 type Progress=(message:string)=>Promise<void>;
+export type Found={kind:"show"|"film";slug:string;id:number|null;name:string;year:number;image?:string;
+  wiki:{title:string|null;method:string};fan:{domain:string|null;method:string;license:License|null};
+  episodes:(Episode&{words:number})[];coverage:number;issues:string[];sources:Source[]};
 async function parse(site:string,page:string,license?:License){
   if(site!==wikipedia&&!allowed(license))throw Error("Licence required for community text");
   const result=await api<{parse?:Page}>(site,{action:"parse",page,prop:"text|revid",redirects:"1"},undefined,license);
@@ -77,8 +80,9 @@ async function wikiPlots(c:Context){
     if(part)seasons.set(season,{page:part,rows:table(part.text["*"],season).rows});
   }
   for(const [i,ep] of c.episodes.entries()){
-    const part=seasons.get(ep.season),seasonRow=part&&matchEpisode(part.rows,ep,i+1);
-    const main=matchEpisode(index.rows,ep,i+1);
+    const part=seasons.get(ep.season);
+    const seasonRow=part&&(matchEpisode(part.rows,ep,i+1)??matchPosition(part.rows,c.episodes,ep));
+    const main=matchEpisode(index.rows,ep,i+1)??matchPosition(index.rows,c.episodes,ep);
     const row=seasonRow?.text?seasonRow:main??seasonRow;
     if(!row){c.issues.push("Wikipedia number/title mismatch or missing: "+ep.season+"x"+ep.episode+" "+ep.title);continue;}
     const from=part&&row===seasonRow?part.page:page;
@@ -130,17 +134,25 @@ async function fandomPlots(c:Context){
   }
   return {domain:null,method:"not found",license:null};
 }
+// Announced episodes have no plot yet. Counting them would hide a finished season.
+export function hasAired(e:{airstamp?:string|null},status?:string,now=Date.now()){
+  return e.airstamp?Date.parse(e.airstamp)<=now:status==="Ended";
+}
 export async function discover(id:number,progress:Progress=async()=>{},reparse=false){
   if(!Number.isSafeInteger(id)||id<=0)throw Error("Invalid TVmaze id");
   const existing=await database().query("select slug from lasttime.show_sources where tvmaze_id=$1 and ready and checked_at>now()-interval '7 days'",[id]);
   if(!reparse&&existing.rows.length)return String(existing.rows[0].slug);
+  return saveSources(await collect(id,progress));
+}
+// Read and measure a show without saving it.
+export async function collect(id:number,progress:Progress=async()=>{}):Promise<Found>{
   await progress("Finding episode lists");
   const show=await get<TVShow>(tvmaze+"/shows/"+id+"?embed=episodes");
   if(show.id!==id)throw Error("TVmaze id mismatch");
   const manual=shows.find(s=>s.id===id),name=show.name;
   const base=name.toLowerCase().normalize("NFKD").replace(/\p{M}/gu,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,80)||"series";
   const slug=manual?.slug??base+"-"+id;
-  const episodes=show._embedded.episodes.filter(e=>e.number>0&&e.season>0).map(e=>({season:e.season,episode:e.number,title:e.name}))
+  const episodes=show._embedded.episodes.filter(e=>e.number>0&&e.season>0&&hasAired(e,show.status)).map(e=>({season:e.season,episode:e.number,title:e.name}))
     .sort((a,b)=>a.season-b.season||a.episode-b.episode);
   if(!episodes.length||new Set(episodes.map(e=>e.season+"/"+e.episode)).size!==episodes.length)throw Error("Missing or ambiguous TVmaze numbers");
   const issues:string[]=[],sources:Source[]=[];
@@ -153,17 +165,23 @@ export async function discover(id:number,progress:Progress=async()=>{},reparse=f
   if(wikiResult.status==="rejected")throw wikiResult.reason;
   if(fanResult.status==="rejected")throw fanResult.reason;
   const wiki=wikiResult.value,fan=fanResult.value;
-  const counts=countsFor(evidence(name,episodes,sources));
-  const coverage=counts.filter(n=>n>=MIN_PLOT_WORDS).length/episodes.length;
   const image=show.image?.medium?.match(/medium_portrait\/(\d+\/\d+)\.jpg/)?.[1]??manual?.image;
+  return measured({kind:"show",slug,id,name,year,image,wiki,fan,episodes,issues,sources});
+}
+export function measured(found:Omit<Found,"coverage"|"episodes">&{episodes:Episode[]}):Found{
+  const counts=countsFor(evidence(found.name,found.episodes,found.sources));
+  return {...found,episodes:found.episodes.map((e,i)=>({...e,words:counts[i]})),
+    coverage:counts.filter(n=>n>=MIN_PLOT_WORDS).length/counts.length};
+}
+export async function saveSources({kind,slug,id,name,year,image,wiki,fan,episodes,coverage,issues,sources}:Found){
   await transaction(async db=>{
     await db.query(`insert into lasttime.show_sources(slug,tvmaze_id,name,year,image,wikipedia_title,fandom_domain,fandom_license,
-      fandom_license_url,wiki_method,fandom_method,episodes,coverage,issues,ready)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,true)
+      fandom_license_url,wiki_method,fandom_method,episodes,coverage,issues,kind,ready)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true)
       on conflict(slug) do update set name=$3,year=$4,image=$5,wikipedia_title=$6,fandom_domain=$7,fandom_license=$8,
-      fandom_license_url=$9,wiki_method=$10,fandom_method=$11,episodes=$12,coverage=$13,issues=$14,ready=true,checked_at=now()`,
+      fandom_license_url=$9,wiki_method=$10,fandom_method=$11,episodes=$12,coverage=$13,issues=$14,kind=$15,ready=true,checked_at=now()`,
       [slug,id,name,year,image,wiki.title,fan.domain,fan.license?.text,fan.license?.url,wiki.method,fan.method,
-       JSON.stringify(episodes.map((e,i)=>({...e,words:counts[i]}))),coverage,JSON.stringify(issues)]);
+       JSON.stringify(episodes),coverage,JSON.stringify(issues),kind]);
     await db.query("delete from lasttime.episode_sources where slug=$1",[slug]);
     await db.query(`insert into lasttime.episode_sources(slug,season,episode,provider,title,url,revision,license_name,license_url,plot,words)
       select $1,season,episode,provider,page,url,revision,license->>'text',license->>'url',text,words

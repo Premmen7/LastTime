@@ -49,6 +49,8 @@ async function main() {
     await db.query(readFileSync("supabase/migrations/002_recap_jobs.sql", "utf8"));
     await db.query(readFileSync("supabase/migrations/003_episode_notes.sql", "utf8"));
     await db.query(readFileSync("supabase/migrations/004_sources.sql", "utf8"));
+    await db.query(readFileSync("supabase/migrations/005_access_limits.sql", "utf8"));
+    await db.query(readFileSync("supabase/migrations/006_film_series.sql", "utf8"));
     for (const show of catalog) {
       await db.query(`insert into lasttime.shows(slug,seasons,episodes,audit,coverage)
         values ($1,$2,$3,$4,$5) on conflict (slug) do update set seasons=excluded.seasons,

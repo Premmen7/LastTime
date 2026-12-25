@@ -2,13 +2,43 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { recapPath, showPath, type Selection } from "@/lib/catalog";
-import { Icon } from "../../ui";
+import { Icon, Strip } from "../../ui";
 
 type Option = { season: number; episode: number };
 type Title = { episode: number; title: string };
-type Props = Selection & { options: Option[]; initialTitles: Title[] };
+type Film = Option & { title: string; year?: number; group?: string };
+type Props = Selection & { options: Option[]; initialTitles: Title[]; films?: Film[] };
 
-export default function Picker({slug, season: startSeason, episode: startEpisode, options, initialTitles}: Props) {
+// Film titles are how people know which one they saw, so all of them are listed.
+function FilmPicker({slug, season, episode, films}: Selection & { films: Film[] }) {
+  const router = useRouter();
+  const [index,setIndex] = useState(Math.max(0,films.findIndex(f=>f.season===season && f.episode===episode)));
+  const option = (f: Film, i: number) => <option value={i} key={i}>{f.title}{f.year ? " ("+f.year+")" : ""}</option>;
+  const groups = [...new Set(films.map(f=>f.group))];
+  return <form aria-labelledby="picker-heading" onSubmit={e=>{e.preventDefault();router.push(recapPath({slug, ...films[index]}));}}>
+    <h2 id="picker-heading">Where did you leave off?</h2>
+    <p id="picker-help">Choose the last film you finished. Films are listed in release order.</p>
+    <Strip options={films} season={films[index].season} episode={films[index].episode}/>
+    <div className="selects films">
+      <label>Film
+        <span><select aria-describedby="picker-help picker-scope" value={index} onChange={e=>{
+          const next = Number(e.target.value);
+          setIndex(next);
+          window.history.replaceState(null,"",showPath({slug, ...films[next]}));
+        }}>
+          {groups[0] ? groups.map(g=><optgroup label={g} key={g}>{films.map((f,i)=>f.group===g && option(f,i))}</optgroup>) : films.map(option)}
+        </select><Icon name="down" size={17}/></span>
+      </label>
+    </div>
+    <button className="primary">Get my recap <Icon name="arrow"/></button>
+    <small id="picker-scope"><Icon name="shield" size={16}/> Includes this film. No later films.</small>
+  </form>;
+}
+export default function Picker({films, ...props}: Props) {
+  return films ? <FilmPicker {...props} films={films}/> : <EpisodePicker {...props}/>;
+}
+
+function EpisodePicker({slug, season: startSeason, episode: startEpisode, options, initialTitles}: Omit<Props,"films">) {
   const router = useRouter();
   const [{season,episode},setSelection] = useState({season:startSeason,episode:startEpisode});
   const [titles,setTitles] = useState(initialTitles);
@@ -40,6 +70,7 @@ export default function Picker({slug, season: startSeason, episode: startEpisode
   return <form aria-labelledby="picker-heading" onSubmit={e=>{e.preventDefault();router.push(recapPath({slug, season, episode}));}}>
     <h2 id="picker-heading">Where did you leave off?</h2>
     <p id="picker-help">Choose the last episode you finished. Changing the season resets the episode.</p>
+    <Strip options={options} season={season} episode={episode}/>
     <div className="selects">
       <label>Season
         <span><select aria-describedby="picker-help" value={season} onChange={e=>select(Number(e.target.value), options.find(o=>o.season===Number(e.target.value))!.episode)}>

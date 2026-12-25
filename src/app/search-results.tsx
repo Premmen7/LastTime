@@ -17,6 +17,11 @@ export default function SearchResults({query,shown}:{query:string;shown:number[]
     const timer=setTimeout(async()=>{
       try{
         const r=await fetch("/api/search?q="+encodeURIComponent(query),{signal:controller.signal});
+        if(r.status===429){
+          const {error}=await r.json();
+          if(!controller.signal.aborted)setMessage(error);
+          return;
+        }
         if(!r.ok)throw Error();
         const matches:Match[]=await r.json();
         if(!controller.signal.aborted){

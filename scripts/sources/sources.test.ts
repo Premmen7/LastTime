@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {polite,tvmaze,wikipedia} from "./fetch";
-import {allowed,extractPlot,matchEpisode,table,type Source} from "./parse";
-import {siteMatches} from "./discover";
+import {allowed,extractPlot,matchEpisode,matchPosition,table,type Source} from "./parse";
+import {hasAired,measured,siteMatches} from "./discover";
+import {filmTitle,releaseYear,slots} from "./films";
+import {searchShows} from "../../src/lib/search";
 import {countsFor,evidence} from "./storage";
 import {prepare,sufficient} from "../recap/sources";
 import {createNotes} from "../recap/notes";
@@ -137,4 +139,54 @@ test("chapter prefixes and original-language aliases still require matching epis
     assert.equal(matchEpisode(rows,{...ep,title},1)?.title,"Secrets");
     assert.equal(matchEpisode(rows,{...ep,title,episode:2},2),undefined);
   }
+});
+
+test("a differently spelled title is accepted by position only when the season otherwise lines up",()=>{
+  const listed=(titles:string[])=>table("<h3>Season 1</h3><table>"+titles.map((t,i)=>
+    '<tr class="vevent"><th>'+(i+1)+"</th><td>"+(i+1)+'</td><td class="summary">"'+t+'"</td></tr>').join("")+"</table>").rows;
+  const episodes=["Celebration","Sh*t Show at the F**k Factory","Lifeboats","Sad Sack"].map((title,i)=>({season:1,episode:i+1,title}));
+  const rows=listed(["Celebration","Shit Show at the Fuck Factory","Lifeboats","Sad Sack"]);
+  assert.equal(matchEpisode(rows,episodes[1],2),undefined);
+  assert.equal(matchPosition(rows,episodes,episodes[1])?.title,"Shit Show at the Fuck Factory");
+  // Two swapped episodes would attach a later plot to an earlier stop.
+  const swapped=listed(["Celebration","Lifeboats","Sh*t Show at the F**k Factory","Sad Sack"]);
+  assert.equal(matchPosition(swapped,episodes,episodes[1]),undefined);
+  // A later title in this position is never accepted, even if its own row is missing.
+  assert.equal(matchPosition(listed(["Celebration","Lifeboats","Other","Sad Sack"]),episodes,episodes[1]),undefined);
+  assert.equal(matchPosition(rows.slice(0,3),episodes,episodes[1]),undefined);
+  assert.equal(matchPosition(listed(["A","B","Lifeboats","Sad Sack"]),episodes,episodes[1]),undefined);
+});
+test("announced episodes are left out until they air",()=>{
+  const now=Date.parse("2026-12-24T00:00:00Z");
+  assert.equal(hasAired({airstamp:"2026-12-23T00:00:00+00:00"},"Running",now),true);
+  assert.equal(hasAired({airstamp:"2027-01-05T00:00:00+00:00"},"Running",now),false);
+  assert.equal(hasAired({airstamp:null},"Running",now),false);
+  assert.equal(hasAired({airstamp:null},"Ended",now),true);
+});
+test("a film series treats each film or phase as a season and filters names from later films",()=>{
+  assert.equal(filmTitle("Dune (2021 film)"),"Dune");
+  assert.equal(filmTitle("Dune: Part Two"),"Dune: Part Two");
+  assert.equal(releaseYear(["2021_films","2021_science_fiction_films","English-language_films"]),2021);
+  assert.equal(releaseYear(["Upcoming_films"]),undefined);
+  assert.deepEqual(slots({slug:"a-films",name:"A",films:["One","Two"]}).map(s=>[s.season,s.episode]),[[1,1],[2,1]]);
+  assert.deepEqual(slots({slug:"a-films",name:"A",groups:[{name:"Phase One",films:["One","Two"]},{name:"Phase Two",films:["Three"]}]})
+    .map(s=>[s.season,s.episode,s.group]),[[1,1,"Phase One"],[1,2,"Phase One"],[2,1,"Phase Two"]]);
+  const films=[{season:1,episode:1,title:"One",year:2021},{season:2,episode:1,title:"Two",year:2024}];
+  const text=(i:number,extra:string)=>({...source("wikipedia_article",long+extra),...films[i]});
+  const found=measured({kind:"film",slug:"demo-films",id:null,name:"Demo",year:2021,issues:[],episodes:films,
+    sources:[text(0," Zorvia waits. The threat returns in the sequel."),text(1," Zorvia arrives. Quillon falls.")],
+    wiki:{title:"One",method:"film list"},fan:{domain:null,method:"none",license:null}});
+  assert.equal(found.coverage,1);
+  const input=prepare(evidence("Demo",found.episodes,found.sources),{show:"Demo",season:1,episode:1,length:"standard"});
+  assert.equal(input.films,true);
+  assert.ok(sufficient(input));
+  assert.match(JSON.stringify(input),/Zorvia waits/);
+  assert.doesNotMatch(JSON.stringify(input),/Quillon|sequel/);
+  assert.ok(input.laterNames("Quillon").length);
+  assert.equal(prepare(evidence("Demo",[ep],[source("wikipedia_article",long)]),stop).films,false);
+});
+test("a search for one film finds its series",()=>{
+  const items=[{name:"Marvel",films:["Iron Man","Avengers: Endgame"]},{name:"Severance"}];
+  assert.deepEqual(searchShows(items,"endgame").matches.map(i=>i.name),["Marvel"]);
+  assert.deepEqual(searchShows(items,"severence").matches.map(i=>i.name),["Severance"]);
 });
