@@ -16,9 +16,9 @@ import { suite } from "./suite";
 import { presentStory, renderStory } from "../../src/lib/recap-service";
 import { fingerprint,cacheKey,choiceFromKey } from "../../src/lib/recap-key";
 import { bindRoles,roster } from "./roles";
-import { VerificationError,finishStory,type Decision, assemble, guard, references, verifyDraft, writeStory, filmSelection, showSelection, alike, placeLines, tidy, leans, parts } from "./story";
+import { VerificationError,finishStory,type Decision, assemble, guard, references, verifyDraft, writeStory, filmSelection, showSelection, alike, placeLines, orderEvents, tidy, leans, parts } from "./story";
 import { charged, provider, storyRequest, type Request } from "./messages";
-import { extractNotes,plotNotes,closingWindow,createNotes, validateNotes } from "./notes";
+import { fatal,extractNotes,plotNotes,closingWindow,createNotes, validateNotes } from "./notes";
 import { isRole } from "./characters";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -1277,6 +1277,55 @@ test("a line out of episode order is moved, unless a neighbour depends on it",()
     "Mark works. Lee returns. Mark leaves.");
   const held="Mark leaves. He sees Ann. Lee returns.";
   assert.equal(placed([[1,3,"Mark leaves."],[1,1,"He sees Ann."],[1,2,"Lee returns."]],episodes).seasons[0].paragraph,held);
+});
+test("events in one episode follow its plot, across the ending too",()=>{
+  const order=(rows:[number,string][],end:[number,string][],notes:string[]=[],other:number[]=[])=>{
+    const refs=Array.from({length:9},(_,i)=>({text:notes[i]||"A fact.",episode:"S1E1",ids:["S1E1."+(i+1)]}));
+    const all=[...rows,...end],input={sources:[{passages:refs.map((r,i)=>({id:r.ids[0],provider:other.includes(i+1)?"b":"a"}))}]} as unknown as Input;
+    const story=orderEvents({premise:"",seasons:[{season:1,paragraph:rows.map(r=>r[1]).join(" ")}],whereYouLeftOff:end.map(r=>r[1]).join(" "),cast:[],
+      sentenceRefs:all.map(r=>[r[0]]),sentenceEpisodes:all.map(()=>["S1E1"])},refs,input);
+    return [story.seasons[0].paragraph,story.whereYouLeftOff,story.sentenceRefs!.flat().join()];
+  };
+  const lines:[number,string][]=[[2,"Walt works."],[7,"Walt lets Jane die."]],end:[number,string][]=[[6,"Jane calls Walt."],[7,"Walt cries."]];
+  assert.deepEqual(order(lines,end,["","","","","","","He briefly cries before looking on."]),["Walt works. Jane calls Walt.","Walt lets Jane die. Walt cries.","2,6,7,7"]);
+  assert.deepEqual(order(lines,end.slice(0,1)),["Walt works. Jane calls Walt.","Walt lets Jane die.","2,6,7"]);
+  const same=["Walt works. Walt lets Jane die.","Jane calls Walt. Walt cries.","2,7,6,7"];
+  // Two accounts share no order, and a flashback stays where it was told.
+  assert.deepEqual(order(lines,end,[],[6]),same);
+  assert.deepEqual(order(lines,end,["","","","","","In a flashback, Jane calls."]),same);
+  assert.equal(order(lines,[[6,"She calls Walt."]])[1],"She calls Walt.");
+});
+test("finding a body counts as a death, and a changed word ending is still support",async()=>{
+  for(const text of ["Elena's body is discovered in her studio.","Elena's young son discovers her body in her studio.","Lee finds the corpse."])assert.ok(fatal.test(text),text);
+  for(const text of ["Lee finds a key.","The governing body is elected.","Ann discovers a letter about his long body of work."])assert.ok(!fatal.test(text),text);
+  const {input,refs}=await storyFixture();
+  const a=refs.findIndex(r=>r.episode==="S1E1"&&!r.person),b=refs.findIndex(r=>r.episode==="S1E2"&&!r.person);
+  const own=refs.map((r,i)=>i===a?{...r,text:"The police rule the case of Elena a murder."}:i===b?{...r,text:"Jonathan tells Elena's friend about his infidelity."}:r);
+  const last=refs.findLastIndex(r=>r.episode==="S1E3"&&!r.person)+1;
+  const line="After Elena is murdered, Jonathan admits infidelity.";
+  const story={premise:"",seasons:[{season:1,paragraph:line}],whereYouLeftOff:"Mark rests.",cast:[],
+    sentenceRefs:[[a+1,b+1],[last]],sentenceEpisodes:[["S1E1","S1E2"],["S1E3"]]};
+  const checks=await verifyDraft(input,story,own,async(_,req)=>reviewFixture(req));
+  assert.ok(checks[0].supported,checks[0].reason);
+});
+test("a death rejected after the repair gets one more, and stays out if that fails too",async()=>{
+  for(const works of [true,false]){
+    const {input,notes,draft}=await storyFixture();
+    draft.seasons[0].paragraph=[{text:"Mark works.",refs:[1]},{text:"Petey arrives and dies.",refs:[5]}];
+    const at=draft.premise?3:2;
+    let fixes=0,reviews=0;
+    const story=await writeStory(input,notes,async(stage,req)=>{
+      if(stage==="write")return draft;
+      if(stage==="fix")return {edits:[{index:at,text:++fixes===1?"Petey arrives and then dies.":"Petey dies.",refs:[5]}]};
+      reviews++;
+      return {checks:body(req).rows.map((r:{index:number;text:string})=>{
+        const bad=/Petey/.test(r.text)&&!(works&&r.text==="Petey dies.");
+        return {index:r.index,supported:!bad,reason:bad?"Arrival not stated":"1"};
+      })};
+    });
+    assert.deepEqual([fixes,reviews],[2,3]);
+    assert.equal(story.seasons[0].paragraph,works?"Mark works. Petey dies.":"Mark works.");
+  }
 });
 test("mentions of the notes and a wrong article are corrected, but real notes stay",()=>{
   assert.equal(tidy("The notes show that Will is responsible."),"Will is responsible.");

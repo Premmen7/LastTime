@@ -105,7 +105,7 @@ export function plotNotes(input:Input,index:number,notes:EpisodeNotes):EpisodeNo
   }
   return {episode:source.episode,notes:groups,cast:checked.cast};
 }
-export const fatal=/\b(?:dies?|died|dying|dead|deaths?|fatally|execut(?:es?|ed)|kill(?:s|ed|ing)?|murder(?:s|ed)?|sacrific\w+|suicide|decapitat\w+|rap(?:e|es|ed))\b/i;
+export const fatal=/\b(?:dies?|died|dying|dead|deaths?|fatally|execut(?:es?|ed)|kill(?:s|ed|ing)?|murder(?:s|ed)?|sacrific\w+|suicide|decapitat\w+|rap(?:e|es|ed)|(?:bod(?:y|ies)|corpse) (?:is|was|are|were) (?:found|discovered)|(?:finds?|found|discover(?:s|ed)?) (?:[^\s.]+ ){0,3}(?:bod(?:y|ies)|corpse))\b/i;
 type Extraction={notes:{text:string;ids:number[]}[];cast:(Person & {ids:number[]})[]};
 // Refresh only the affected episode caches. An open ending must distinguish
 // what is visible from what a viewer might infer.
